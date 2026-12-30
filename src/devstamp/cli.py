@@ -8,15 +8,24 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, gitutil, reuse
+from . import __version__, gitutil, profile, reuse
 from . import config as config_mod
 from .config import DevStampConfig
 
 
 def _cmd_init(args: argparse.Namespace, root: Path) -> int:
-    cfg = DevStampConfig(
-        name=args.name, email=args.email, url=args.url, blog=args.blog, license_spdx=args.license
-    )
+    if args.from_profile:
+        if any((args.name, args.email, args.url, args.blog)):
+            raise ValueError("--from-profile cannot be combined with direct identity options")
+        cfg = profile.load_profile(profile.profile_path())
+        cfg.license_spdx = args.license
+    else:
+        if not args.name:
+            raise ValueError("--name or --from-profile is required")
+        cfg = DevStampConfig(
+            name=args.name, email=args.email, url=args.url, blog=args.blog,
+            license_spdx=args.license,
+        )
     for path in config_mod.initialize(root, cfg):
         print(f"wrote {path}")
     return 0
@@ -62,8 +71,11 @@ def _resolve_stamp_targets(
                     errors.append(f"nested repository: {f}")
                     continue
             try:
-                f.read_bytes().decode("utf-8-sig")
-            except (OSError, UnicodeDecodeError):
+                data = f.read_bytes()
+                if b"\x00" in data:
+                    raise UnicodeError("binary source")
+                data.decode("utf-8-sig")
+            except (OSError, UnicodeError):
                 errors.append(f"not a readable UTF-8 source file: {f}")
                 continue
             if f not in files:
@@ -115,15 +127,47 @@ def _header_matches(path: Path, cfg: DevStampConfig) -> bool:
     return False
 
 
+def _select_targets(
+    args: argparse.Namespace, root: Path, cfg: DevStampConfig
+) -> tuple[list[Path], list[str]]:
+    if args.staged:
+        if args.paths or getattr(args, "include_untracked", False):
+            raise ValueError("--staged cannot be combined with paths or --include-untracked")
+        paths = []
+        for f in gitutil.staged_files(root):
+            if gitutil.is_excluded_path(f, root) or f.suffix.lower() not in gitutil.SUPPORTED:
+                continue
+            # Reject unsafe eligible staged files, not merely skip them.
+            paths.append(str(f))
+        files, errors = _resolve_stamp_targets(paths, root, cfg, False)
+        for f in files:
+            if gitutil.has_unstaged_changes(f, root):
+                errors.append(
+                    f"partially staged or modified after staging: {f.relative_to(root)}; "
+                    "stage or reconcile changes first"
+                )
+        return files, errors
+    if not args.paths:
+        raise ValueError("specify source paths or --staged")
+    return _resolve_stamp_targets(
+        args.paths, root, cfg, getattr(args, "include_untracked", args.command == "check")
+    )
+
+
 def _cmd_stamp(args: argparse.Namespace, root: Path, cfg: DevStampConfig) -> int:
     template = root / config_mod.TEMPLATE_DIR / config_mod.TEMPLATE_FILENAME
     if not gitutil.safe_path(template, root) or (
         template.read_text(encoding="utf-8") != config_mod.template_text(cfg)
     ):
         raise ValueError("missing, unsafe or stale DevStamp REUSE template; review configuration")
-    files, errors = _resolve_stamp_targets(args.paths, root, cfg, args.include_untracked)
-    if errors or not files:
-        raise ValueError("; ".join(errors) or "no eligible source files")
+    files, errors = _select_targets(args, root, cfg)
+    if errors:
+        raise ValueError("; ".join(errors))
+    if not files:
+        if args.staged:
+            print("No eligible staged source files.")
+            return 0
+        raise ValueError("no eligible source files")
     to_stamp = [f for f in files if not reuse.has_reuse_info(f)]
     for f in files:
         if f not in to_stamp:
@@ -142,13 +186,20 @@ def _cmd_stamp(args: argparse.Namespace, root: Path, cfg: DevStampConfig) -> int
     if missing:
         raise ValueError("REUSE did not produce verified headers: " + ", ".join(map(str, missing)))
     print(f"Stamped {len(to_stamp)} file(s).")
+    if args.staged:
+        print("Review the changes and stage the updated files again; Git index unchanged.")
     return 0
 
 
 def _cmd_check(args: argparse.Namespace, root: Path, cfg: DevStampConfig) -> int:
-    files, errors = _resolve_stamp_targets(args.paths, root, cfg, True)
-    if errors or not files:
-        raise ValueError("; ".join(errors) or "no eligible source files")
+    files, errors = _select_targets(args, root, cfg)
+    if errors:
+        raise ValueError("; ".join(errors))
+    if not files:
+        if args.staged:
+            print("No eligible staged source files.")
+            return 0
+        raise ValueError("no eligible source files")
     missing = [f.relative_to(root) for f in files if not _header_matches(f, cfg)]
     if missing:
         print("Missing or incorrect DevStamp header:", file=sys.stderr)
@@ -166,23 +217,47 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init", help="Initialize identity and REUSE template")
-    init.add_argument("--name", required=True)
+    identity = init.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--name")
+    identity.add_argument("--from-profile", action="store_true",
+                          help="Copy your reusable identity into this repository")
     init.add_argument("--email")
     init.add_argument("--github", "--url", dest="url", help="GitHub or primary author URL")
     init.add_argument("--blog", help="Second author URL")
     init.add_argument("--license", required=True, help="Actual SPDX license of your source")
     stamp = sub.add_parser("stamp", help="Add headers using external REUSE")
-    stamp.add_argument("paths", nargs="+")
+    stamp.add_argument("paths", nargs="*")
+    stamp.add_argument("--staged", action="store_true", help="Select staged source files only")
     stamp.add_argument("--include-untracked", action="store_true",
                        help="Allow explicitly named untracked files; not ignored files")
     check = sub.add_parser("check", help="Read-only exact header check")
-    check.add_argument("paths", nargs="+")
+    check.add_argument("paths", nargs="*")
+    check.add_argument("--staged", action="store_true", help="Check staged source files only")
+    profile_parser = sub.add_parser("profile", help="Manage your reusable developer identity")
+    profile_sub = profile_parser.add_subparsers(dest="profile_command", required=True)
+    set_profile = profile_sub.add_parser("set", help="Save identity (no default repository license)")
+    set_profile.add_argument("--name", required=True)
+    set_profile.add_argument("--email")
+    set_profile.add_argument("--github", "--url", dest="url")
+    set_profile.add_argument("--blog")
+    set_profile.add_argument("--force", action="store_true", help="Replace existing identity")
+    profile_sub.add_parser("show", help="Show the saved identity")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "profile":
+            path = profile.profile_path()
+            if args.profile_command == "set":
+                profile.save_profile(path, DevStampConfig(
+                    name=args.name, email=args.email, url=args.url, blog=args.blog
+                ), force=args.force)
+                print(f"Saved identity profile: {path}")
+            else:
+                print(profile.display_profile(profile.load_profile(path)))
+            return 0
         root = gitutil.get_repo_root(Path.cwd())
         if root is None:
             raise ValueError("not inside a Git repository")

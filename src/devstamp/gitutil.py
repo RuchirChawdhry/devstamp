@@ -86,3 +86,36 @@ def is_excluded_path(path: Path, root: Path) -> bool:
     return any(p.lower() in EXCLUDED_DIRNAMES for p in parts) or any(
         fnmatch.fnmatch(path.name.lower(), pattern) for pattern in EXCLUDED_FILE_PATTERNS
     )
+
+def staged_files(root: Path) -> list[Path]:
+    """Return NUL-delimited paths from the Git index, excluding deletions."""
+    result = _run_git(
+        ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z",
+         "--no-ext-diff", "--no-textconv", "--"], cwd=root
+    )
+    if result.returncode:
+        raise ValueError("git diff --cached failed")
+    return [root / p.decode("utf-8") for p in result.stdout.split(b"\0") if p]
+
+
+def has_unstaged_changes(path: Path, root: Path) -> bool:
+    """Compare actual working bytes against the index, including Git normalization."""
+    rel = path.relative_to(root).as_posix()
+    entry = _run_git(["ls-files", "--stage", "-z", "--", rel], cwd=root)
+    records = [record for record in entry.stdout.split(b"\0") if record]
+    if entry.returncode or len(records) != 1:
+        raise ValueError(f"missing or unmerged staged entry: {rel}")
+    meta, _, _ = records[0].partition(b"\t")
+    mode, oid, stage = meta.split()
+    if stage != b"0" or mode not in (b"100644", b"100755"):
+        raise ValueError(f"not a regular staged source: {rel}")
+    # Unlike a cached git diff, this reads bytes even when assume-unchanged or
+    # skip-worktree is set. Git applies the repository's normal clean filters
+    # (including CRLF conversion) without writing an object or changing the index.
+    hashed = subprocess.run(
+        ["git", "hash-object", f"--path={rel}", "--stdin"],
+        input=path.read_bytes(), cwd=root, capture_output=True, timeout=30, check=False,
+    )
+    if hashed.returncode:
+        raise ValueError(f"cannot hash working-tree content: {rel}")
+    return hashed.stdout.strip() != oid
