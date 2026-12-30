@@ -66,8 +66,8 @@ def test_init_requires_name(git_repo: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_init_requires_license(git_repo: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(git_repo)
-    with pytest.raises(SystemExit):
-        cli.main(["init", "--name", "Alice"])
+    assert cli.main(["init", "--name", "Alice"]) == 1
+    assert not (git_repo / ".devstamp.toml").exists()
 
 
 def test_init_outside_git_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

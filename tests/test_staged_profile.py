@@ -4,8 +4,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from devstamp import cli, config, profile, reuse
 
 
@@ -35,8 +33,7 @@ def test_profile_copies_identity_and_requires_per_repo_license(git_repo, tmp_pat
                      "--blog", "https://alice.example"]) == 0
     assert "license" not in location.read_text()
     assert cli.main(["profile", "show"]) == 0
-    with pytest.raises(SystemExit):
-        cli.main(["init", "--from-profile"])
+    assert cli.main(["init", "--from-profile"]) == 1
     assert cli.main(["init", "--from-profile", "--license", "Apache-2.0"]) == 0
     cfg = config.load_config(git_repo)
     assert cfg.name == "Alice"

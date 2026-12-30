@@ -16,10 +16,10 @@ Set `DEVSTAMP_REUSE` to the full path of a separate REUSE executable if it is no
 
 ## Example
 
-Run in a Git repository containing source you own. Supply the actual license and only identity details you want to make public.
+Run in a Git repository containing source you own. Provide only identity details you want to make public. DevStamp detects the existing repository license.
 
 ```powershell
-devstamp init --name "Example Developer" --email "dev@example.com" --github "github.com/example" --blog "https://example.com" --license MIT
+devstamp init --name "Example Developer" --email "dev@example.com" --github "github.com/example" --blog "https://example.com"
 devstamp stamp src/main.py
 devstamp check src/main.py
 ```
@@ -38,15 +38,17 @@ Email, GitHub/primary URL and blog are optional; the year defaults to the curren
 
 ## One identity, many repositories
 
-Set up your profile once, then initialize each repository with its actual license:
+Set up your profile once, then initialize each repository:
 
 ```powershell
 devstamp profile set --name "Example Developer" --github "github.com/example" --blog "https://example.com"
 devstamp profile show
-devstamp init --from-profile --license MIT
+devstamp init --from-profile
 ```
 
 The profile is stored in `%APPDATA%/devstamp/identity.toml` on Windows and `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.toml` on Linux/macOS. You can override its location with `DEVSTAMP_PROFILE`. `profile set --force` explicitly replaces the saved identity; existing repositories keep their own snapshot. No default license is set globally.
+
+License detection runs offline: DevStamp matches the complete text of common licenses in root LICENSE, LICENCE or COPYING files against canonical SPDX fingerprints and checks explicit single-license declarations in pyproject.toml and package.json for consistency. If evidence is missing, unrecognized or conflicting, initialization stops without writing anything. Use `devstamp init --from-profile --license MIT` only to explicitly select the actual license. This does not apply a license to the repository or change existing license files.
 
 ### Staged files
 

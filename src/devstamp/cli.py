@@ -8,23 +8,27 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, gitutil, profile, reuse
+from . import __version__, gitutil, license_detect, profile, reuse
 from . import config as config_mod
 from .config import DevStampConfig
 
 
 def _cmd_init(args: argparse.Namespace, root: Path) -> int:
+    license_spdx = args.license
+    if license_spdx is None:
+        license_spdx, source = license_detect.detect_license(root)
+        print(f"Detected license: {license_spdx} ({source})")
     if args.from_profile:
         if any((args.name, args.email, args.url, args.blog)):
             raise ValueError("--from-profile cannot be combined with direct identity options")
         cfg = profile.load_profile(profile.profile_path())
-        cfg.license_spdx = args.license
+        cfg.license_spdx = license_spdx
     else:
         if not args.name:
             raise ValueError("--name or --from-profile is required")
         cfg = DevStampConfig(
             name=args.name, email=args.email, url=args.url, blog=args.blog,
-            license_spdx=args.license,
+            license_spdx=license_spdx,
         )
     for path in config_mod.initialize(root, cfg):
         print(f"wrote {path}")
@@ -224,7 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--email")
     init.add_argument("--github", "--url", dest="url", help="GitHub or primary author URL")
     init.add_argument("--blog", help="Second author URL")
-    init.add_argument("--license", required=True, help="Actual SPDX license of your source")
+    init.add_argument("--license", help="Override automatic repository license detection")
     stamp = sub.add_parser("stamp", help="Add headers using external REUSE")
     stamp.add_argument("paths", nargs="*")
     stamp.add_argument("--staged", action="store_true", help="Select staged source files only")
