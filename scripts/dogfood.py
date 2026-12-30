@@ -45,7 +45,7 @@ def main():
         run([uv, "pip", "install", "--python", reuse_python, "reuse[charset-normalizer]==6.3.0"])
         exe = reuse_bin / ("reuse.exe" if os.name == "nt" else "reuse")
         env = {**os.environ, "DEVSTAMP_REUSE": str(exe), "PYTHONUTF8": "1",
-               "PYTHONIOENCODING": "utf-8"}
+               "PYTHONIOENCODING": "utf-8", "DEVSTAMP_PROFILE": str(temp / "identity.toml")}
         repo = temp / "example repo"
         repo.mkdir()
         run(["git", "init", "-q"], cwd=repo)
@@ -67,11 +67,19 @@ def main():
         index_before = run(["git", "ls-files", "-s"], cwd=repo)
         def dev(*args, code=0):
             return run([cli, *args], cwd=repo, env=env, code=code)
-        dev("init", "--name", "Example Dev", "--email", "dev@example.com",
-            "--github", "github.com/example", "--blog", "https://example.com", "--license", "MIT")
+        dev("profile", "set", "--name", "Example Dev", "--email", "dev@example.com",
+            "--github", "github.com/example", "--blog", "https://example.com")
+        dev("profile", "show")
+        dev("init", "--from-profile", "--license", "MIT")
         dev("check", "main.py", code=1)
         chosen = ["main.py", "hello.ps1", "main.c", "app.ts", "main.lua"]
-        dev("stamp", *chosen, "legacy.py")
+        # Mix partial staging and another clean staged source: fail before any write.
+        (repo / "main.py").write_text("#!/usr/bin/env python3\nprint('unstaged')\n")
+        dev("stamp", "--staged", code=1)
+        assert "SPDX-" not in (repo / "hello.ps1").read_text()
+        (repo / "main.py").write_text(files["main.py"], encoding="utf-8")
+        # Staged selection must skip legacy attribution, vendor and generated files.
+        dev("stamp", "--staged")
         dev("check", *chosen)
         assert (repo / "main.py").read_text().startswith("#!/usr/bin/env python3\n")
         for name in chosen:
@@ -86,8 +94,25 @@ def main():
         dev("stamp", "vendor/lib.py", code=1)
         dev("stamp", "gen/auto.py", code=1)
         assert run(["git", "ls-files", "-s"], cwd=repo) == index_before
+        dev("check", "--staged", code=1)
+        run(["git", "add", "--", *chosen], cwd=repo)
+        # Existing third-party attribution should not be rewritten; its strict
+        # personal-branding check still fails unless excluded by path selection.
+        dev("check", *chosen)
         dev("init", "--name", "Different", "--license", "MIT", code=1)
-        print("PASS: clean wheel, real REUSE, five languages, idempotence, exclusions, index.")
+        second = temp / "second repo"
+        second.mkdir()
+        run(["git", "init", "-q"], cwd=second)
+        run([cli, "init", "--from-profile", "--license", "Apache-2.0"], cwd=second, env=env)
+        assert 'spdx = "Apache-2.0"' in (second / ".devstamp.toml").read_text()
+        assert 'name = "Example Dev"' in (second / ".devstamp.toml").read_text()
+        (second / "new file.py").write_text("print('second')\n", encoding="utf-8")
+        run(["git", "add", "--", "new file.py"], cwd=second)
+        run([cli, "stamp", "--staged"], cwd=second, env=env)
+        run(["git", "add", "--", "new file.py"], cwd=second)
+        run([cli, "check", "--staged"], cwd=second, env=env)
+        assert "SPDX-License-Identifier: Apache-2.0" in (second / "new file.py").read_text()
+        print("PASS: clean wheel, real REUSE, five languages, idempotence, exclusions, index, staged safety, reusable profile.")
 
 
 if __name__ == "__main__":
