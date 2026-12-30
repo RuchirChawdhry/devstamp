@@ -58,10 +58,11 @@ def test_init_refuses_overwrite(git_repo: Path, monkeypatch: pytest.MonkeyPatch)
     assert 'name = "Alice"' in content
 
 
-def test_init_requires_name(git_repo: Path, monkeypatch: pytest.MonkeyPatch):
+def test_init_requires_profile_or_name(git_repo: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(git_repo)
-    with pytest.raises(SystemExit):
-        cli.main(["init", "--license", "MIT"])
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(git_repo / "missing-profile.toml"))
+    assert cli.main(["init", "--license", "MIT"]) == 1
+    assert not (git_repo / ".devstamp.toml").exists()
 
 
 def test_init_requires_license(git_repo: Path, monkeypatch: pytest.MonkeyPatch):

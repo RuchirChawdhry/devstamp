@@ -18,14 +18,18 @@ def _cmd_init(args: argparse.Namespace, root: Path) -> int:
     if license_spdx is None:
         license_spdx, source = license_detect.detect_license(root)
         print(f"Detected license: {license_spdx} ({source})")
-    if args.from_profile:
-        if any((args.name, args.email, args.url, args.blog)):
+    if args.name is None:
+        if args.from_profile and any((args.email, args.url, args.blog)):
             raise ValueError("--from-profile cannot be combined with direct identity options")
         cfg = profile.load_profile(profile.profile_path())
         cfg.license_spdx = license_spdx
+        for field in ("email", "url", "blog"):
+            value = getattr(args, field)
+            if value is not None:
+                setattr(cfg, field, value)
+        print("Using saved identity profile.")
     else:
-        if not args.name:
-            raise ValueError("--name or --from-profile is required")
+        # An explicit new name must not inherit another person's contact details.
         cfg = DevStampConfig(
             name=args.name, email=args.email, url=args.url, blog=args.blog,
             license_spdx=license_spdx,
@@ -220,11 +224,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init", help="Initialize identity and REUSE template")
-    identity = init.add_mutually_exclusive_group(required=True)
-    identity.add_argument("--name")
+    init = sub.add_parser("init", help="Initialize using your saved identity and detected license")
+    identity = init.add_mutually_exclusive_group()
+    identity.add_argument("--name", help="Use a different identity instead of your saved profile")
     identity.add_argument("--from-profile", action="store_true",
-                          help="Copy your reusable identity into this repository")
+                          help=argparse.SUPPRESS)
     init.add_argument("--email")
     init.add_argument("--github", "--url", dest="url", help="GitHub or primary author URL")
     init.add_argument("--blog", help="Second author URL")

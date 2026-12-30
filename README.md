@@ -43,12 +43,14 @@ Set up your profile once, then initialize each repository:
 ```powershell
 devstamp profile set --name "Example Developer" --github "github.com/example" --blog "https://example.com"
 devstamp profile show
-devstamp init --from-profile
+devstamp init
 ```
+
+By default, init uses your saved profile; pass --name for a completely separate identity or supply --email, --github or --blog to override just that field locally. The profile itself stays unchanged.
 
 The profile is stored in `%APPDATA%/devstamp/identity.toml` on Windows and `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.toml` on Linux/macOS. You can override its location with `DEVSTAMP_PROFILE`. `profile set --force` explicitly replaces the saved identity; existing repositories keep their own snapshot. No default license is set globally.
 
-License detection runs offline: DevStamp matches the complete text of common licenses in root LICENSE, LICENCE or COPYING files against canonical SPDX fingerprints and checks explicit single-license declarations in pyproject.toml and package.json for consistency. If evidence is missing, unrecognized or conflicting, initialization stops without writing anything. Use `devstamp init --from-profile --license MIT` only to explicitly select the actual license. This does not apply a license to the repository or change existing license files.
+License detection runs offline: DevStamp matches the complete text of common licenses in root LICENSE, LICENCE or COPYING files against canonical SPDX fingerprints and checks explicit single-license declarations in pyproject.toml and package.json for consistency. If evidence is missing, unrecognized or conflicting, initialization stops without writing anything. Use `devstamp init --license MIT` only to explicitly select the actual license. This does not apply a license to the repository or change existing license files.
 
 ### Staged files
 

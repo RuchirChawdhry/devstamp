@@ -71,7 +71,7 @@ def main():
         dev("profile", "set", "--name", "Example Dev", "--email", "dev@example.com",
             "--github", "github.com/example", "--blog", "https://example.com")
         dev("profile", "show")
-        dev("init", "--from-profile")
+        dev("init")
         dev("check", "main.py", code=1)
         chosen = ["main.py", "hello.ps1", "main.c", "app.ts", "main.lua"]
         # Mix partial staging and another clean staged source: fail before any write.
@@ -105,7 +105,7 @@ def main():
         second.mkdir()
         run(["git", "init", "-q"], cwd=second)
         shutil.copyfile(ROOT / "tests/fixtures/licenses/Apache-2.0.txt", second / "LICENSE")
-        run([cli, "init", "--from-profile"], cwd=second, env=env)
+        run([cli, "init"], cwd=second, env=env)
         assert 'spdx = "Apache-2.0"' in (second / ".devstamp.toml").read_text()
         assert 'name = "Example Dev"' in (second / ".devstamp.toml").read_text()
         (second / "new file.py").write_text("print('second')\n", encoding="utf-8")

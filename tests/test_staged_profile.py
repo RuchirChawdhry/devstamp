@@ -34,7 +34,7 @@ def test_profile_copies_identity_and_requires_per_repo_license(git_repo, tmp_pat
     assert "license" not in location.read_text()
     assert cli.main(["profile", "show"]) == 0
     assert cli.main(["init", "--from-profile"]) == 1
-    assert cli.main(["init", "--from-profile", "--license", "Apache-2.0"]) == 0
+    assert cli.main(["init", "--license", "Apache-2.0"]) == 0
     cfg = config.load_config(git_repo)
     assert cfg.name == "Alice"
     assert cfg.url == "github.com/alice" and cfg.blog == "https://alice.example"
@@ -102,3 +102,30 @@ def test_assume_unchanged_does_not_hide_modified_bytes(git_repo, tracked_file, m
     tracked_file.write_text("print('hidden edit')\n")
     assert cli.main(["stamp", "--staged"]) == 1
     assert "SPDX-" not in tracked_file.read_text()
+
+def test_plain_init_uses_saved_profile_and_detected_license(git_repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(git_repo)
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(tmp_path / "identity.toml"))
+    assert cli.main(["profile", "set", "--name", "Alice", "--email", "alice@example.com"]) == 0
+    (git_repo / "package.json").write_text('{"license":"MIT"}')
+    assert cli.main(["init"]) == 0
+    cfg = config.load_config(git_repo)
+    assert (cfg.name, cfg.email, cfg.license_spdx) == ("Alice", "alice@example.com", "MIT")
+
+
+def test_explicit_name_does_not_inherit_profile_contacts(git_repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(git_repo)
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(tmp_path / "identity.toml"))
+    assert cli.main(["profile", "set", "--name", "Alice", "--email", "alice@example.com"]) == 0
+    assert cli.main(["init", "--license", "MIT", "--name", "Bob"]) == 0
+    cfg = config.load_config(git_repo)
+    assert cfg.name == "Bob" and cfg.email is None
+
+
+def test_local_email_override_preserves_global_profile(git_repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(git_repo)
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(tmp_path / "identity.toml"))
+    assert cli.main(["profile", "set", "--name", "Alice", "--email", "alice@example.com"]) == 0
+    assert cli.main(["init", "--license", "MIT", "--email", "other@example.com"]) == 0
+    assert config.load_config(git_repo).email == "other@example.com"
+    assert profile.load_profile(profile.profile_path()).email == "alice@example.com"
