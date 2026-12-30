@@ -1,0 +1,3 @@
+# DevStamp
+
+Small Python CLI for explicit developer identity and language-aware source attribution. Use REUSE as a separate CLI tool (do not import, copy or vendor its GPL implementation). Prefer Python standard library, argparse, pathlib, tomllib, subprocess (no shell). No network access at runtime, no automatic pushes, no publishing, no co-author trailers. Never stamp vendored or generated files, symlinks, unknown ownership, or existing third-party/legal headers. No default personal email or website; user supplies explicit identity. Use task commands and PowerShell, no cmd. Keep commits easy to revert; only Dot commits and publishes. Work on scoped tasks, report exact test commands and results. 

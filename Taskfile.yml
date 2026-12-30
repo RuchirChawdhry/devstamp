@@ -1,0 +1,24 @@
+version: '3'
+tasks:
+  default:
+    cmds: [task --list]
+  setup:
+    desc: Sync the development environment
+    cmds:
+      - uv sync --group dev
+  test:
+    desc: Run the tests
+    cmds:
+      - uv run pytest -q
+  lint:
+    desc: Check Python code
+    cmds:
+      - uv run ruff check .
+  build:
+    desc: Build distribution files
+    cmds:
+      - uv build --out-dir .artifacts/dist
+  reuse:probe:
+    desc: Verify the separately installed REUSE command
+    cmds:
+      - uv tool run --from "reuse[charset-normalizer]==6.3.0" reuse --version
