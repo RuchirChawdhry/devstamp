@@ -6,6 +6,11 @@ tasks:
     desc: Sync the development environment
     cmds:
       - uv sync --group dev
+  install:
+    desc: Install or refresh the global DevStamp CLI from this checkout
+    cmds:
+      - uv tool install --force --reinstall-package devstamp --from . devstamp
+      - devstamp --version
   test:
     desc: Run tests and save pytest-context diagnostics under .artifacts
     cmds:

@@ -8,8 +8,13 @@ DevStamp is an MIT-licensed Python CLI. It invokes the separately installed [REU
 
 ```powershell
 uv tool install 'reuse[charset-normalizer]==6.3.0'
-uv tool install --from . devstamp
+task install
 ```
+
+`task install` refreshes the global executable from the current checkout, even
+when the version number has not changed. Pull the desired Git revision first;
+it does not switch branches or pull code. Without Task, run
+`uv tool install --force --reinstall-package devstamp --from . devstamp`.
 
 For development, use `task setup`, `task test`, `task lint`, `task dogfood` and `task build`.
 The test task writes pytest-context diagnostics to `.artifacts/pytest-context.jsonl`.
