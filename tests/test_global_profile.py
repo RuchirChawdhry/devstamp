@@ -118,8 +118,8 @@ def test_missing_git_name_and_explicit_override(global_git, tmp_path, monkeypatc
 
 def test_legacy_default_toml_still_reads(tmp_path, monkeypatch):
     monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: tmp_path / "devstamp")
+    monkeypatch.setattr(profile, "_old_profile_path", lambda: tmp_path / "devstamp/identity.yml")
     path = profile.profile_path()
     legacy = path.with_suffix(".toml")
     legacy.parent.mkdir(parents=True)
@@ -138,3 +138,43 @@ def test_override_and_no_global_license(tmp_path, global_git, monkeypatch):
     assert profile.load_profile(global_git).name == "Override"
     assert cli.main(["init", "--global", "--force"]) == 0
     assert profile.load_profile(global_git).name == "Global Example"
+
+def test_native_platformdirs_path_and_override(tmp_path, monkeypatch):
+    from platformdirs import user_config_path
+
+    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
+    assert profile.profile_path() == user_config_path(
+        "devstamp", appauthor=False, roaming=True
+    ) / "identity.yml"
+    override = tmp_path / "custom.yml"
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(override))
+    assert profile.profile_path() == override
+
+
+@pytest.mark.parametrize("extension", ["yml", "toml"])
+def test_old_platform_location_read_only_fallback(tmp_path, monkeypatch, extension):
+    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
+    new_dir = tmp_path / "new-platform-config"
+    old = tmp_path / "old-config" / "identity.yml"
+    monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: new_dir)
+    monkeypatch.setattr(profile, "_old_profile_path", lambda: old)
+    existing = old.with_suffix("." + extension)
+    existing.parent.mkdir()
+    if extension == "toml":
+        content = '[identity]\nname = "Legacy User"\n'
+    else:
+        content = "identity:\n  name: Legacy User\n"
+    existing.write_text(content, encoding="utf-8")
+    path = profile.profile_path()
+    assert profile.load_profile(path).name == "Legacy User"
+    assert not path.exists()
+    with pytest.raises(FileExistsError):
+        profile.save_profile(path, config.DevStampConfig(name="New"))
+    assert existing.read_text() == content
+    profile.save_profile(path, config.DevStampConfig(name="New"), force=True)
+    assert profile.load_profile(path).name == "New"
+    assert existing.read_text() == content
+    missing = tmp_path / "explicit.yml"
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(missing))
+    with pytest.raises(ValueError, match="No saved developer identity"):
+        profile.load_profile(missing)
