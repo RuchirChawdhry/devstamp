@@ -48,7 +48,7 @@ def main():
         run([uv, "pip", "install", "--python", reuse_python, "reuse[charset-normalizer]==6.3.0"])
         exe = reuse_bin / ("reuse.exe" if os.name == "nt" else "reuse")
         env = {**os.environ, "DEVSTAMP_REUSE": str(exe), "PYTHONUTF8": "1",
-               "PYTHONIOENCODING": "utf-8", "DEVSTAMP_PROFILE": str(temp / "identity.yml")}
+               "PYTHONIOENCODING": "utf-8", "DEVSTAMP_PROFILE": str(temp / "devstamp.yml")}
         repo = temp / "example repo"
         repo.mkdir()
         run(["git", "init", "-q"], cwd=repo)

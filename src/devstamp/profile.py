@@ -25,8 +25,8 @@ def profile_path() -> Path:
         return Path(override).expanduser().absolute()
     # Follow developer CLI conventions on macOS while keeping platformdirs.
     if platform == "darwin":
-        return Unix("devstamp", appauthor=False, roaming=True).user_config_path / "identity.yml"
-    return user_config_path("devstamp", appauthor=False, roaming=True) / "identity.yml"
+        return Unix("devstamp", appauthor=False, roaming=True).user_config_path / "devstamp.yml"
+    return user_config_path("devstamp", appauthor=False, roaming=True) / "devstamp.yml"
 
 
 def _old_profile_path() -> Path:
@@ -43,7 +43,8 @@ def _read_path(path: Path) -> Path:
     if os.environ.get("DEVSTAMP_PROFILE") or path != profile_path():
         return path
     old = _old_profile_path()
-    candidates = [path, path.with_suffix(".toml")]
+    legacy = path.with_name("identity.yml")
+    candidates = [path, legacy, legacy.with_suffix(".toml")]
     if platform == "darwin":
         # v0.3 originally used macOS Application Support without XDG_CONFIG_HOME.
         # Keep this location independently of the current XDG environment.
@@ -168,7 +169,7 @@ def save_profile(path: Path, cfg: DevStampConfig, *, force: bool = False) -> Non
         with path.open("x", encoding="utf-8", newline="\n") as f:
             f.write(content)
         return
-    fd, name = tempfile.mkstemp(prefix=".identity-", dir=path.parent)
+    fd, name = tempfile.mkstemp(prefix=".devstamp-", dir=path.parent)
     tmp = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
