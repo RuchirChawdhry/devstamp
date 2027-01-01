@@ -55,7 +55,7 @@ never a repository-local identity. It works outside repositories. Review the
 identity before stamping: the name and email may appear in public source headers.
 Optional profile links are disabled by default.
 
-Edit `identity.yml` directly. Set the URL under `handles` and turn on the
+Edit `devstamp.yml` directly. Set the URL under `handles` and turn on the
 corresponding boolean in `options` to include it in newly initialized repositories.
 
 ```yaml
@@ -88,13 +88,14 @@ URL (e.g. GitHub), also empty by default.
 
 Global profile paths use platformdirs (with Windows roaming config):
 
-- Windows: `%APPDATA%/devstamp/identity.yml`
-- Linux and macOS: `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml`
+- Windows: `%APPDATA%/devstamp/devstamp.yml`
+- Linux and macOS: `${XDG_CONFIG_HOME:-~/.config}/devstamp/devstamp.yml`
 
-`DEVSTAMP_PROFILE` overrides the path. Existing default `identity.toml` and
-pre-0.3 profiles remain readable, as do v0.3 macOS profiles in
+`DEVSTAMP_PROFILE` overrides the path. Existing `identity.yml` and `identity.toml`
+profiles remain readable, including pre-0.3 locations and v0.3 macOS profiles in
 `~/Library/Application Support/devstamp`. They are not moved or overwritten.
-To migrate manually, copy the profile to the new platformdirs path. A forceful global initialization explicitly
+To migrate manually, copy the profile to the new `devstamp.yml` path.
+A forceful global initialization explicitly
 creates or replaces the current YAML profile and leaves legacy files intact.
 Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
 writes an explicit profile rather than using Git.
