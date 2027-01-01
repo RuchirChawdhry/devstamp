@@ -11,7 +11,10 @@ uv tool install 'reuse[charset-normalizer]==6.3.0'
 uv tool install --from . devstamp
 ```
 
-For development: `task setup`, `task test`, `task lint`, `task dogfood`, `task build`.
+For development, use `task setup`, `task test`, `task lint`, `task dogfood` and `task build`.
+The test task writes pytest-context diagnostics to `.artifacts/pytest-context.jsonl`.
+Inspect a failing run with `uv run pytest-context first --file .artifacts/pytest-context.jsonl`.
+The plugin is a development dependency only.
 Set `DEVSTAMP_REUSE` to the full path of a separate REUSE executable if it is not on PATH.
 
 ## Example
@@ -56,6 +59,7 @@ License detection runs offline: DevStamp matches the complete text of common lic
 
 ```powershell
 git add src/main.py
+devstamp stamp --staged --dry-run
 devstamp stamp --staged
 git diff
 git add src/main.py
@@ -63,6 +67,53 @@ devstamp check --staged
 ```
 
 The command selects eligible staged additions, changes and renames. It refuses partially staged files or files changed after staging before mutating anything, skips vendor/generated sources and non-source files, and does not stage its edits. The read-only check refuses a mismatch between index and working tree instead of checking the wrong contents. With no eligible staged files, both commands succeed. Review existing attribution before choosing a repo-wide check policy.
+
+### Preview and interpret a batch
+
+```powershell
+devstamp stamp . --dry-run
+devstamp stamp src/main.py src/util.py --dry-run
+devstamp stamp --include-untracked new.py --dry-run
+```
+
+Choose paths or `--staged`. Preview uses the same template, selection, ownership and header checks as stamp. It never invokes REUSE, so it cannot predict executable or annotation failures. A partially staged source blocks the entire staged batch. Review the listed paths with `git diff` and `git diff --cached` before reconciling them.
+
+| Finding | Stamp behavior | Strict check |
+| --- | --- | --- |
+| Missing | Preview says `would stamp`. A real run reports `stamped` after verification. | Fails |
+| Matching | Leaves the existing header intact | Passes |
+| Preserved | Leaves an existing notice or generation marker intact | Fails. Review ownership and scope. |
+| Excluded | Skips a file discovered in a directory or staged selection | Skips |
+| Error | Blocks the batch, including explicitly requested excluded paths | Fails |
+
+### Use check in scripts
+
+Choose `--json` or `--yaml` for the same machine-readable result. Add `--verbose` (`-v`) to
+check or stamp to log the selection mode and counts to stderr. Normal output stays on stdout
+for structured reports, including when the check fails.
+
+```powershell
+devstamp check --staged --yaml
+devstamp stamp --staged --dry-run -v
+$report = devstamp check --staged --json | ConvertFrom-Json
+$report.outcome
+$report.files | Where-Object status -eq 'preserved'
+```
+
+For a parsed check command, `--json` writes one object to stdout. For example, a staged file without a header produces
+
+```json
+{
+  "outcome": "mismatch",
+  "reason": "header_mismatch",
+  "counts": {"matching": 0, "missing": 1, "preserved": 0, "excluded": 0, "error": 0},
+  "files": [{"path": "src/main.py", "status": "missing", "reason": "missing_header"}]
+}
+```
+
+Exit 0 covers `ok` (all eligible files match) and `empty` (no eligible staged files). Exit 1 covers `mismatch` and `error`. An error takes precedence over any header findings. Its reason is `repository_error`, `configuration_error`, `selection_failed` or `no_eligible_files` for an empty path selection. Cyclopts parsing errors exit 2 with human-readable diagnostics.
+
+File paths use repository-relative forward slashes. An outside path is reported as `null`. File reasons distinguish `matching_header`, `missing_header`, `protected_notice`, `excluded_path`, `unsupported_source`, `unsafe_path`, `untracked`, `ignored`, `nested_repository`, `unreadable` and `partial_stage`. Counts describe files only. Repository and configuration errors have an empty file list. No identity fields or source lines are included.
 
 ## Safety and scope
 

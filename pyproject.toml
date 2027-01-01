@@ -1,12 +1,17 @@
 [project]
 name = "devstamp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Language-aware source attribution and developer identity checks."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 authors = [{name = "Ruchir Chawdhry"}]
-dependencies = []
+dependencies = [
+    "cyclopts>=5.11.0",
+    "loguru>=0.8.0",
+    "rich>=15.0.0",
+    "ruamel-yaml>=0.19.1",
+]
 
 [project.scripts]
 devstamp = "devstamp.cli:main"
@@ -16,7 +21,11 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.9"]
+dev = [
+    "pytest>=8",
+    "pytest-context>=0.3.2",
+    "ruff>=0.9",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/devstamp"]

@@ -34,8 +34,17 @@ def _validate_identity(cfg: DevStampConfig) -> None:
 
 
 def load_profile(path: Path) -> DevStampConfig:
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("no safe identity profile; run devstamp profile set")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("unsafe profile path")
+    if not path.exists():
+        raise ValueError(
+            'No saved developer identity found.\n\n'
+            'Save a reusable identity, then initialize this repository\n'
+            '  devstamp profile set --name "Your Name"\n'
+            '  devstamp init\n\n'
+            'Or initialize only this repository\n'
+            '  devstamp init --name "Your Name"'
+        )
     with path.open("rb") as file:
         data = tomllib.load(file)
     identity = data.get("identity")

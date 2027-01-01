@@ -45,13 +45,20 @@ def load_config(repo_root: Path) -> DevStampConfig | None:
     with path.open("rb") as f:
         data = tomllib.load(f)
     identity = data.get("identity", {})
+    license_data = data.get("license", {})
+    ownership = data.get("ownership", {})
+    if not all(isinstance(section, dict) for section in (identity, license_data, ownership)):
+        raise ValueError("identity, license and ownership must be TOML tables")
+    include = ownership.get("include", [])
+    if not isinstance(include, list) or not all(isinstance(p, str) for p in include):
+        raise ValueError("ownership.include must be a list of paths")
     cfg = DevStampConfig(
         name=identity.get("name", ""),
         email=identity.get("email"),
         url=identity.get("url"),
         blog=identity.get("blog"),
-        license_spdx=data.get("license", {}).get("spdx", ""),
-        owned_paths=data.get("ownership", {}).get("include", []),
+        license_spdx=license_data.get("spdx", ""),
+        owned_paths=include,
     )
     cfg.validate()
     return cfg

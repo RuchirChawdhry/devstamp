@@ -7,9 +7,10 @@ tasks:
     cmds:
       - uv sync --group dev
   test:
-    desc: Run the tests
+    desc: Run tests and save pytest-context diagnostics under .artifacts
     cmds:
-      - uv run pytest -q
+      - uv run python -c "from pathlib import Path; Path('.artifacts').mkdir(exist_ok=True)"
+      - uv run pytest -q --context --context-file .artifacts/pytest-context.jsonl
   lint:
     desc: Check Python code
     cmds:

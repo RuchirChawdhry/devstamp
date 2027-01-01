@@ -1,99 +1,120 @@
 """DevStamp CLI: explicit developer identity and source attribution."""
 from __future__ import annotations
 
-import argparse
+import json
 import re
 import subprocess
 import sys
+from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
+
+from cyclopts import App, CycloptsError, Parameter
+from loguru import logger
+from rich.console import Console
+from rich.text import Text
+from ruamel.yaml import YAML
 
 from . import __version__, gitutil, license_detect, profile, reuse
 from . import config as config_mod
 from .config import DevStampConfig
 
+app = App(
+    name="devstamp", version=f"devstamp {__version__}", help_format="plaintext",
+    help="Explicit developer identity and language-aware attribution.",
+    help_epilogue='Example workflow\n  devstamp init --name "Your Name"\n'
+                  '  devstamp stamp --staged --dry-run\n  devstamp stamp --staged\n'
+                  '  # Review and stage the updated files before checking\n  devstamp check --staged',
+    default_parameter=Parameter(negative=False, show_default=False),
+)
+profiles = App(name="profile", help="Manage your reusable developer identity.")
+app.command(profiles)
 
-def _cmd_init(args: argparse.Namespace, root: Path) -> int:
-    license_spdx = args.license
+AuthorURL = Annotated[str | None, Parameter(name=["--github", "--url"], help="Primary author URL")]
+Email = Annotated[str | None, Parameter(help="Public author email")]
+Blog = Annotated[str | None, Parameter(help="Second author URL")]
+Verbose = Annotated[bool, Parameter(name=["--verbose", "-v"], help="Log batch diagnostics to stderr")]
+Staged = Annotated[bool, Parameter(help="Select staged sources only. Partial staging blocks the batch.")]
+SourcePath = Annotated[str, Parameter(help="Files or directories (tracked by default)")]
+
+
+@dataclass(frozen=True)
+class Selection:
+    command: str
+    paths: tuple[str, ...]
+    staged: bool
+    verbose: bool
+    include_untracked: bool = False
+    dry_run: bool = False
+    output: str = "text"
+
+
+def _repository() -> Path:
+    root = gitutil.get_repo_root(Path.cwd())
+    if root is None:
+        raise ValueError("not inside a Git repository")
+    return root
+
+
+@app.command
+def init(
+    *,
+    name: Annotated[str | None, Parameter(help="Use a separate identity without saved contacts")] = None,
+    email: Email = None,
+    url: AuthorURL = None,
+    blog: Blog = None,
+    license_spdx: Annotated[str | None, Parameter(name="--license", help="Override license detection")] = None,
+    from_profile: Annotated[bool, Parameter(show=False)] = False,
+) -> int:
+    """Initialize using your saved identity and detected license.
+
+    Your name, email, primary URL and blog can appear in public source headers.
+    Contact overrides apply only to this repository.
+    """
+    root = _repository()
+    if from_profile and any(v is not None for v in (name, email, url, blog)):
+        raise ValueError("--from-profile cannot be combined with direct identity options")
     if license_spdx is None:
         license_spdx, source = license_detect.detect_license(root)
         print(f"Detected license: {license_spdx} ({source})")
-    if args.name is None:
-        if args.from_profile and any((args.email, args.url, args.blog)):
-            raise ValueError("--from-profile cannot be combined with direct identity options")
+    if name is None:
         cfg = profile.load_profile(profile.profile_path())
         cfg.license_spdx = license_spdx
-        for field in ("email", "url", "blog"):
-            value = getattr(args, field)
+        for field, value in (("email", email), ("url", url), ("blog", blog)):
             if value is not None:
                 setattr(cfg, field, value)
         print("Using saved identity profile.")
     else:
-        # An explicit new name must not inherit another person's contact details.
-        cfg = DevStampConfig(
-            name=args.name, email=args.email, url=args.url, blog=args.blog,
-            license_spdx=license_spdx,
-        )
+        cfg = DevStampConfig(name=name, email=email, url=url, blog=blog, license_spdx=license_spdx)
     for path in config_mod.initialize(root, cfg):
         print(f"wrote {path}")
     return 0
 
 
-def _resolve_stamp_targets(
-    paths: list[str], root: Path, cfg: DevStampConfig, include_untracked: bool
-) -> tuple[list[Path], list[str]]:
-    files: list[Path] = []
-    errors: list[str] = []
-    owned = {str(Path(p).as_posix()) for p in cfg.owned_paths}
-    for raw in paths:
-        path = gitutil.lexical_path(raw)
-        if not gitutil.safe_path(path, root) or gitutil.is_excluded_path(path, root):
-            errors.append(f"unsafe, missing, or excluded path: {raw}")
-            continue
-        if path.is_dir():
-            candidates = gitutil.list_tracked_files(path, root)
-            if include_untracked:
-                for item in owned:
-                    p = gitutil.lexical_path(str(root / item))
-                    if p.is_relative_to(path):
-                        candidates.append(p)
-        else:
-            candidates = [path]
-        for f in candidates:
-            if not gitutil.safe_path(f, root) or gitutil.is_excluded_path(f, root):
-                if not path.is_dir():
-                    errors.append(f"unsafe or excluded file: {f}")
-                continue
-            if not f.is_file() or f.suffix.lower() not in gitutil.SUPPORTED:
-                if not path.is_dir():
-                    errors.append(f"unsupported source file: {f}")
-                continue
-            if not gitutil.is_tracked(f, root):
-                explicit = f.relative_to(root).as_posix() in owned or (
-                    include_untracked and f == path
-                )
-                if not explicit or gitutil.is_ignored(f, root):
-                    errors.append(f"untracked file requires explicit ownership: {f}")
-                    continue
-                if gitutil.get_repo_root(f.parent) != root:
-                    errors.append(f"nested repository: {f}")
-                    continue
-            try:
-                data = f.read_bytes()
-                if b"\x00" in data:
-                    raise UnicodeError("binary source")
-                data.decode("utf-8-sig")
-            except (OSError, UnicodeError):
-                errors.append(f"not a readable UTF-8 source file: {f}")
-                continue
-            if f not in files:
-                files.append(f)
-    return files, errors
+@profiles.command(name="set")
+def set_profile(
+    *, name: str, email: Email = None, url: AuthorURL = None, blog: Blog = None,
+    force: Annotated[bool, Parameter(help="Replace the saved identity")] = False,
+) -> int:
+    """Save an identity without a default repository license."""
+    path = profile.profile_path()
+    profile.save_profile(path, DevStampConfig(name=name, email=email, url=url, blog=blog), force=force)
+    print(f"Saved identity profile: {path}")
+    return 0
 
 
-def _header_matches(path: Path, cfg: DevStampConfig) -> bool:
+@profiles.command(name="show")
+def show_profile() -> int:
+    """Show the saved identity."""
+    print(profile.display_profile(profile.load_profile(profile.profile_path())))
+    return 0
+
+
+def _header_matches(source: str, cfg: DevStampConfig) -> bool:
     """Read only the initial comment header; never match strings in program bodies."""
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    lines = source.splitlines()
     values: list[str] = []
     in_block = False
     for i, line in enumerate(lines[:60]):
@@ -135,153 +156,283 @@ def _header_matches(path: Path, cfg: DevStampConfig) -> bool:
     return False
 
 
-def _select_targets(
-    args: argparse.Namespace, root: Path, cfg: DevStampConfig
-) -> tuple[list[Path], list[str]]:
+@dataclass(frozen=True)
+class Finding:
+    status: str
+    reason: str
+
+
+REASONS = {
+    "matching_header": "",
+    "missing_header": "no DevStamp header",
+    "protected_notice": "existing notice or generation marker",
+    "excluded_path": "excluded by path policy",
+    "unsupported_source": "unsupported source type",
+    "unsafe_path": "unsafe or missing path",
+    "untracked": "untracked file requires explicit ownership",
+    "ignored": "ignored by Git",
+    "nested_repository": "nested repository",
+    "unreadable": "not a readable UTF-8 source file",
+    "partial_stage": "partially staged or modified after staging",
+}
+
+
+def _inspect(path: Path, root: Path, cfg: DevStampConfig, *, allow_new: bool,
+             staged: bool, explicit: bool) -> Finding:
+    skip = "error" if explicit else "excluded"
+    if not path.is_relative_to(root) or not gitutil.safe_path(path, root):
+        return Finding("error" if staged or explicit else "excluded", "unsafe_path")
+    if gitutil.is_excluded_path(path, root):
+        return Finding(skip, "excluded_path")
+    if not path.is_file() or path.suffix.lower() not in gitutil.SUPPORTED:
+        return Finding(skip, "unsupported_source")
+    if not gitutil.is_tracked(path, root):
+        if not allow_new:
+            return Finding("error", "untracked")
+        if gitutil.is_ignored(path, root):
+            return Finding("error", "ignored")
+        if gitutil.get_repo_root(path.parent) != root:
+            return Finding("error", "nested_repository")
+    if staged and gitutil.has_unstaged_changes(path, root):
+        return Finding("error", "partial_stage")
+    try:
+        source = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return Finding("error", "unreadable")
+    if "\x00" in source:
+        return Finding("error", "unreadable")
+    if _header_matches(source, cfg):
+        return Finding("matching", "matching_header")
+    if reuse.has_reuse_info(source):
+        return Finding("preserved", "protected_notice")
+    return Finding("missing", "missing_header")
+
+
+def _select_targets(args: Selection, root: Path, cfg: DevStampConfig) -> dict[Path, Finding]:
+    include_new = args.include_untracked
+    if args.staged and (args.paths or include_new):
+        raise ValueError("use --staged alone or supply paths without --staged")
+    if not args.staged and not args.paths:
+        raise ValueError(f"specify source paths or run devstamp {args.command} --staged")
+
+    owned = {Path(item).as_posix() for item in cfg.owned_paths}
+    candidates: dict[Path, bool] = {}  # Explicit selections take priority over directory scans.
+    findings = {}
     if args.staged:
-        if args.paths or getattr(args, "include_untracked", False):
-            raise ValueError("--staged cannot be combined with paths or --include-untracked")
-        paths = []
-        for f in gitutil.staged_files(root):
-            if gitutil.is_excluded_path(f, root) or f.suffix.lower() not in gitutil.SUPPORTED:
-                continue
-            # Reject unsafe eligible staged files, not merely skip them.
-            paths.append(str(f))
-        files, errors = _resolve_stamp_targets(paths, root, cfg, False)
-        for f in files:
-            if gitutil.has_unstaged_changes(f, root):
-                errors.append(
-                    f"partially staged or modified after staging: {f.relative_to(root)}; "
-                    "stage or reconcile changes first"
-                )
-        return files, errors
-    if not args.paths:
-        raise ValueError("specify source paths or --staged")
-    return _resolve_stamp_targets(
-        args.paths, root, cfg, getattr(args, "include_untracked", args.command == "check")
-    )
+        for path in gitutil.staged_files(root):
+            if gitutil.is_excluded_path(path, root):
+                findings[path] = Finding("excluded", "excluded_path")
+            elif path.suffix.lower() not in gitutil.SUPPORTED:
+                findings[path] = Finding("excluded", "unsupported_source")
+            else:
+                candidates[path] = False
+    else:
+        for raw in args.paths:
+            path = gitutil.lexical_path(raw)
+            if (gitutil.safe_path(path, root) and not gitutil.is_excluded_path(path, root)
+                    and path.is_dir()):
+                for child in gitutil.list_tracked_files(path, root):
+                    candidates.setdefault(child, False)
+                if include_new or args.command == "check":
+                    for item in sorted(owned):
+                        child = gitutil.lexical_path(str(root / item))
+                        if child.is_relative_to(path):
+                            candidates.setdefault(child, False)
+            else:
+                candidates[path] = True
+
+    for path, explicit in candidates.items():
+        configured = path.is_relative_to(root) and path.relative_to(root).as_posix() in owned
+        findings[path] = _inspect(
+            path, root, cfg, staged=args.staged, explicit=explicit,
+            allow_new=configured or (explicit and (include_new or args.command == "check")),
+        )
+    return findings
 
 
-def _cmd_stamp(args: argparse.Namespace, root: Path, cfg: DevStampConfig) -> int:
-    template = root / config_mod.TEMPLATE_DIR / config_mod.TEMPLATE_FILENAME
-    if not gitutil.safe_path(template, root) or (
-        template.read_text(encoding="utf-8") != config_mod.template_text(cfg)
-    ):
-        raise ValueError("missing, unsafe or stale DevStamp REUSE template; review configuration")
-    files, errors = _select_targets(args, root, cfg)
-    if errors:
-        raise ValueError("; ".join(errors))
-    if not files:
-        if args.staged:
-            print("No eligible staged source files.")
-            return 0
-        raise ValueError("no eligible source files")
-    to_stamp = [f for f in files if not reuse.has_reuse_info(f)]
-    for f in files:
-        if f not in to_stamp:
-            print(f"skipping existing notice: {f.relative_to(root)}")
-    if not to_stamp:
-        return 0
+def _write_result(output: str, outcome: str, reason: str, findings: dict[Path, Finding], root: Path | None):
+    files = [
+        {"path": p.relative_to(root).as_posix() if root and p.is_relative_to(root) else None,
+         "status": item.status, "reason": item.reason}
+        for p, item in findings.items()
+    ]
+    counts = Counter(item.status for item in findings.values())
+    report = {
+        "outcome": outcome, "reason": reason,
+        "counts": {k: counts[k] for k in ("matching", "missing", "preserved", "excluded", "error")},
+        "files": files,
+    }
+    if output == "yaml":
+        yaml = YAML(typ="safe", pure=True)
+        yaml.default_flow_style = False
+        yaml.sort_base_mapping_type_on_output = False
+        yaml.dump(report, sys.stdout)
+    else:
+        print(json.dumps(report))
+
+
+def _report(findings: dict[Path, Finding], root: Path, *, stamp: bool, dry: bool,
+            blocked: bool, staged: bool) -> None:
+    counts = Counter(item.status for item in findings.values())
+    action = "would stamp" if dry else "stamped"
+    mismatch = counts["missing"] or counts["preserved"]
+    stream = sys.stderr if blocked or (not stamp and mismatch) else sys.stdout
+    console = Console(file=stream, highlight=False)
+    styles = {"error": "bold red", "preserved": "yellow", "excluded": "dim",
+              "matching": "green", "missing": "red", "stamped": "bold green", "would stamp": "cyan"}
+    for path, item in findings.items():
+        label = item.status
+        detail = REASONS[item.reason]
+        if stamp and item.status == "missing" and not blocked:
+            label, detail = action, ""
+        name = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        row = Text(f"{label:12}", style=styles[label])
+        row.append(f" {name}", style="default")
+        if detail:
+            row.append(f"  ({detail})", style="dim")
+        console.print(row, soft_wrap=True)
+    labels = ["missing", "matching", "preserved", "excluded"]
+    if counts["error"]:
+        labels.append("error")
+    summary = [f"{counts[k]} {k}" for k in labels]
+    if stamp and not blocked:
+        summary[0] = f"{counts['missing']} stamped" if not dry else f"Would stamp {counts['missing']}"
+    console.print(Text(", ".join(summary), style="bold"), soft_wrap=True)
+    if any(item.reason == "partial_stage" for item in findings.values()):
+        print("Review git diff and reconcile staged changes before retrying.", file=stream)
+    if counts["preserved"]:
+        print("Review ownership. Preserved files fail strict check and stay unchanged.", file=stream)
+    if blocked and stamp:
+        print("Batch blocked. No files changed.", file=stream)
+    elif dry:
+        print("Dry run complete. No files changed.", file=stream)
+    elif stamp and counts["missing"]:
+        print("Git index unchanged. Review the diff before staging the updated files.", file=stream)
+    if staged and not blocked and not (mismatch or counts["matching"]):
+        print("No eligible staged source files.", file=stream)
+
+
+def _stamp(files: list[Path], root: Path, cfg: DevStampConfig) -> None:
     result = reuse.annotate(
-        to_stamp, license_spdx=cfg.license_spdx, copyright_holder=cfg.copyright_line(),
+        files, license_spdx=cfg.license_spdx, copyright_holder=cfg.copyright_line(),
         template_name="devstamp", repo_root=root, year=str(datetime.now().year),
     )
     if result.returncode:
         raise ValueError(f"REUSE annotate failed (exit {result.returncode}): {result.stderr}")
-    if result.stdout:
-        print(result.stdout.rstrip())
-    missing = [f.relative_to(root) for f in to_stamp if not _header_matches(f, cfg)]
+    missing = [p.relative_to(root) for p in files
+               if not _header_matches(p.read_text(encoding="utf-8-sig"), cfg)]
     if missing:
         raise ValueError("REUSE did not produce verified headers: " + ", ".join(map(str, missing)))
-    print(f"Stamped {len(to_stamp)} file(s).")
-    if args.staged:
-        print("Review the changes and stage the updated files again; Git index unchanged.")
-    return 0
 
 
-def _cmd_check(args: argparse.Namespace, root: Path, cfg: DevStampConfig) -> int:
-    files, errors = _select_targets(args, root, cfg)
-    if errors:
-        raise ValueError("; ".join(errors))
-    if not files:
-        if args.staged:
-            print("No eligible staged source files.")
-            return 0
-        raise ValueError("no eligible source files")
-    missing = [f.relative_to(root) for f in files if not _header_matches(f, cfg)]
-    if missing:
-        print("Missing or incorrect DevStamp header:", file=sys.stderr)
-        for f in missing:
-            print(f"  {f}", file=sys.stderr)
-        return 1
-    print(f"OK: {len(files)} file(s) have correct branding.")
-    return 0
+def _run_sources(args: Selection, root: Path, cfg: DevStampConfig) -> int:
+    stamp = args.command == "stamp"
+    dry = args.dry_run
+    if stamp:
+        template = root / config_mod.TEMPLATE_DIR / config_mod.TEMPLATE_FILENAME
+        if not gitutil.safe_path(template, root) or (
+            template.read_text(encoding="utf-8") != config_mod.template_text(cfg)
+        ):
+            raise ValueError("missing, unsafe or stale DevStamp REUSE template; review configuration")
+    if args.verbose:
+        logger.info("{} selection={} dry_run={}", args.command,
+                    "staged" if args.staged else "paths", dry)
+    findings = _select_targets(args, root, cfg)
+    if args.verbose:
+        logger.info("Inspected {} path{}: {}", len(findings), "" if len(findings) == 1 else "s",
+                    dict(Counter(item.status for item in findings.values())))
+    statuses = {item.status for item in findings.values()}
+    if "error" in statuses:
+        outcome, reason = "error", "selection_failed"
+    elif not statuses - {"excluded"}:
+        outcome, reason = ("empty" if args.staged else "error"), "no_eligible_files"
+    elif not stamp and statuses & {"missing", "preserved"}:
+        outcome, reason = "mismatch", "header_mismatch"
+    else:
+        outcome, reason = "ok", "completed"
+
+    if args.output != "text":
+        _write_result(args.output, outcome, reason, findings, root)
+    else:
+        if stamp and not dry and outcome == "ok":
+            files = [p for p, item in findings.items() if item.status == "missing"]
+            if files:
+                _stamp(files, root, cfg)
+        _report(findings, root, stamp=stamp, dry=dry, blocked=outcome == "error", staged=args.staged)
+        if reason == "no_eligible_files" and not args.staged:
+            print("error: no eligible source files", file=sys.stderr)
+    return int(outcome in {"error", "mismatch"})
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="devstamp", description="Explicit developer identity and language-aware attribution."
-    )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init", help="Initialize using your saved identity and detected license")
-    identity = init.add_mutually_exclusive_group()
-    identity.add_argument("--name", help="Use a different identity instead of your saved profile")
-    identity.add_argument("--from-profile", action="store_true",
-                          help=argparse.SUPPRESS)
-    init.add_argument("--email")
-    init.add_argument("--github", "--url", dest="url", help="GitHub or primary author URL")
-    init.add_argument("--blog", help="Second author URL")
-    init.add_argument("--license", help="Override automatic repository license detection")
-    stamp = sub.add_parser("stamp", help="Add headers using external REUSE")
-    stamp.add_argument("paths", nargs="*")
-    stamp.add_argument("--staged", action="store_true", help="Select staged source files only")
-    stamp.add_argument("--include-untracked", action="store_true",
-                       help="Allow explicitly named untracked files; not ignored files")
-    check = sub.add_parser("check", help="Read-only exact header check")
-    check.add_argument("paths", nargs="*")
-    check.add_argument("--staged", action="store_true", help="Check staged source files only")
-    profile_parser = sub.add_parser("profile", help="Manage your reusable developer identity")
-    profile_sub = profile_parser.add_subparsers(dest="profile_command", required=True)
-    set_profile = profile_sub.add_parser("set", help="Save identity (no default repository license)")
-    set_profile.add_argument("--name", required=True)
-    set_profile.add_argument("--email")
-    set_profile.add_argument("--github", "--url", dest="url")
-    set_profile.add_argument("--blog")
-    set_profile.add_argument("--force", action="store_true", help="Replace existing identity")
-    profile_sub.add_parser("show", help="Show the saved identity")
-    return parser
+ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def _execute(args: Selection) -> int:
+    reason = "repository_error"
     try:
-        if args.command == "profile":
-            path = profile.profile_path()
-            if args.profile_command == "set":
-                profile.save_profile(path, DevStampConfig(
-                    name=args.name, email=args.email, url=args.url, blog=args.blog
-                ), force=args.force)
-                print(f"Saved identity profile: {path}")
-            else:
-                print(profile.display_profile(profile.load_profile(path)))
-            return 0
-        root = gitutil.get_repo_root(Path.cwd())
-        if root is None:
-            raise ValueError("not inside a Git repository")
-        if args.command == "init":
-            return _cmd_init(args, root)
-        path = root / config_mod.CONFIG_FILENAME
-        if not gitutil.safe_path(path, root):
+        root = _repository()
+        reason = "configuration_error"
+        if not gitutil.safe_path(root / config_mod.CONFIG_FILENAME, root):
             raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
         cfg = config_mod.load_config(root)
         if cfg is None:
             raise ValueError("run devstamp init first")
-        if args.command == "stamp":
-            return _cmd_stamp(args, root, cfg)
-        return _cmd_check(args, root, cfg)
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        reason = "selection_failed"
+        return _run_sources(args, root, cfg)
+    except ERRORS:
+        if args.output == "text":
+            raise
+        _write_result(args.output, "error", reason, {}, None)
+        return 1
+
+
+@app.command(
+    usage="devstamp stamp <path>... [--include-untracked] [--dry-run] [-v]\n"
+          "       devstamp stamp --staged [--dry-run] [-v]",
+    help_epilogue="Examples\n  devstamp stamp src/\n  devstamp stamp main.py utils.py\n"
+                  "  devstamp stamp --staged --dry-run\n  devstamp stamp . --dry-run",
+)
+def stamp(
+    *paths: SourcePath,
+    staged: Staged = False,
+    include_untracked: Annotated[bool, Parameter(help="Allow named or configured untracked files you own")] = False,
+    dry_run: Annotated[bool, Parameter(help="Preview without writing or running REUSE")] = False,
+    verbose: Verbose = False,
+) -> int:
+    """Add headers using external REUSE."""
+    return _execute(Selection("stamp", paths, staged, verbose, include_untracked, dry_run))
+
+
+@app.command(
+    usage="devstamp check <path>... [--json | --yaml] [-v]\n"
+          "       devstamp check --staged [--json | --yaml] [-v]",
+    help_epilogue="Examples\n  devstamp check src/\n  devstamp check --staged --json\n"
+                  "  devstamp check . --yaml",
+)
+def check(
+    *paths: SourcePath,
+    staged: Staged = False,
+    as_json: Annotated[bool, Parameter(name="--json", help="Write a JSON report")] = False,
+    as_yaml: Annotated[bool, Parameter(name="--yaml", help="Write a YAML report")] = False,
+    verbose: Verbose = False,
+) -> int:
+    """Check exact headers without writing files."""
+    if as_json and as_yaml:
+        raise ValueError("choose only one of --json and --yaml")
+    output = "json" if as_json else "yaml" if as_yaml else "text"
+    return _execute(Selection("check", paths, staged, verbose, output=output))
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        result = app(argv, exit_on_error=False, result_action="return_value")
+        if result is None:  # Help or version
+            raise SystemExit(0)
+        return result
+    except CycloptsError as exc:
+        raise SystemExit(2) from exc
+    except ERRORS as exc:
+        Console(stderr=True).print(Text(f"error: {exc}", style="bold red"), soft_wrap=True)
         return 1
 
 

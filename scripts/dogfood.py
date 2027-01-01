@@ -1,12 +1,15 @@
 """Build, install and exercise the actual wheel with a separate REUSE CLI."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -74,6 +77,16 @@ def main():
         dev("init")
         dev("check", "main.py", code=1)
         chosen = ["main.py", "hello.ps1", "main.c", "app.ts", "main.lua"]
+        before = {name: (repo / name).read_bytes() for name in files}
+        assert "Would stamp 5" in dev("stamp", "--staged", "--dry-run")
+        assert all((repo / name).read_bytes() == data for name, data in before.items())
+        assert run(["git", "ls-files", "-s"], cwd=repo) == index_before
+        report = json.loads(dev("check", "--staged", "--json", code=1))
+        yaml_report = dev("check", "--staged", "--yaml", "-v", code=1)
+        assert YAML(typ="safe").load(yaml_report) == report
+        assert report["counts"] == {
+            "missing": 5, "matching": 0, "preserved": 1, "excluded": 3, "error": 0,
+        }
         # Mix partial staging and another clean staged source: fail before any write.
         (repo / "main.py").write_text("#!/usr/bin/env python3\nprint('unstaged')\n")
         dev("stamp", "--staged", code=1)
@@ -81,6 +94,7 @@ def main():
         (repo / "main.py").write_text(files["main.py"], encoding="utf-8")
         # Staged selection must skip legacy attribution, vendor and generated files.
         dev("stamp", "--staged")
+        assert json.loads(dev("check", "--json", *chosen))["outcome"] == "ok"
         dev("check", *chosen)
         assert (repo / "main.py").read_text().startswith("#!/usr/bin/env python3\n")
         for name in chosen:

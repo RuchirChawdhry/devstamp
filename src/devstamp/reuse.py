@@ -113,18 +113,11 @@ def lint_file(path: Path, *, repo_root: Path) -> subprocess.CompletedProcess[str
     )
 
 
-def has_reuse_info(path: Path) -> bool:
-    """Quick check: does the file already contain SPDX or copyright headers?
-
-    Reads only the first few KB of the file.
-    """
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            head = f.read(8192)
-    except (OSError, UnicodeDecodeError):
-        return False
+def has_reuse_info(source: str) -> bool:
+    """Conservatively protect existing notices and generation markers."""
+    head = source[:8192].casefold()
     markers = (
         "SPDX-", "copyright", "licensed under", "license:", "all rights reserved",
         "(c)", "©", "auto-generated", "automatically generated", "do not edit",
     )
-    return any(m.casefold() in head.casefold() for m in markers)
+    return any(m.casefold() in head for m in markers)
