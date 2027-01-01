@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -349,10 +352,50 @@ def _stamp(files: list[Path], root: Path, cfg: DevStampConfig) -> None:
         raise ValueError("REUSE did not produce verified headers: " + ", ".join(map(str, missing)))
 
 
-def _run_sources(args: Selection, root: Path, cfg: DevStampConfig) -> int:
+def _stamp_single_from_global(path: Path, root: Path, cfg: DevStampConfig) -> None:
+    """Use a temporary REUSE project; never initialize the selected repository."""
+    if not gitutil.safe_path(path, root) or not path.is_file():
+        raise ValueError("unsafe source path")
+    original = path.read_bytes()
+    source = original.decode("utf-8-sig")
+    if _header_matches(source, cfg) or reuse.has_reuse_info(source):
+        raise ValueError("source changed during selection; retry")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if not os.access(path, os.W_OK):
+        raise ValueError("source is not writable")
+
+    # REUSE resolves custom templates relative to its project root. Isolate
+    # both the source copy and template so no .reuse files are left in the repo.
+    with tempfile.TemporaryDirectory(prefix="devstamp-single-") as directory:
+        scratch = Path(directory)
+        template = scratch / config_mod.TEMPLATE_DIR / config_mod.TEMPLATE_FILENAME
+        template.parent.mkdir(parents=True)
+        template.write_text(config_mod.template_text(cfg), encoding="utf-8")
+        candidate = scratch / path.name
+        candidate.write_bytes(original)
+        _stamp([candidate], scratch, cfg)
+        updated = candidate.read_bytes()
+    if not gitutil.safe_path(path, root) or path.read_bytes() != original:
+        raise ValueError("source changed during stamping; retry")
+    fd, name = tempfile.mkstemp(prefix=".devstamp-", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(updated)
+        temporary.chmod(mode)
+        if not gitutil.safe_path(path, root) or path.read_bytes() != original:
+            raise ValueError("source changed during stamping; retry")
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _run_sources(args: Selection, root: Path, cfg: DevStampConfig, *,
+                 global_fallback: bool = False) -> int:
     stamp = args.command == "stamp"
     dry = args.dry_run
-    if stamp:
+    if stamp and not global_fallback:
         template = root / config_mod.TEMPLATE_DIR / config_mod.TEMPLATE_FILENAME
         if not gitutil.safe_path(template, root) or (
             template.read_text(encoding="utf-8") != config_mod.template_text(cfg)
@@ -384,7 +427,10 @@ def _run_sources(args: Selection, root: Path, cfg: DevStampConfig) -> int:
         if stamp and not dry and outcome == "ok":
             files = [p for p, item in findings.items() if item.status == "missing"]
             if files:
-                _stamp(files, root, cfg)
+                if global_fallback:
+                    _stamp_single_from_global(files[0], root, cfg)
+                else:
+                    _stamp(files, root, cfg)
         _report(findings, root, stamp=stamp, dry=dry, blocked=outcome == "error", staged=args.staged)
         if reason == "no_eligible_files" and not args.staged:
             if outcome == "empty":
@@ -402,13 +448,31 @@ def _execute(args: Selection) -> int:
     try:
         root = _repository()
         reason = "configuration_error"
-        if not gitutil.safe_path(root / config_mod.CONFIG_FILENAME, root):
-            raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
-        cfg = config_mod.load_config(root)
-        if cfg is None:
-            raise ValueError("run devstamp init first")
+        config_path = root / config_mod.CONFIG_FILENAME
+        global_fallback = False
+        if config_path.exists() or config_path.is_symlink():
+            if not gitutil.safe_path(config_path, root):
+                raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
+            cfg = config_mod.load_config(root)
+            if cfg is None:
+                raise ValueError("run devstamp init first")
+        else:
+            # Deliberately limit implicit global identity to one concrete file.
+            # Directories, multiple paths and --staged must be opted in per repo.
+            candidate = (gitutil.lexical_path(args.paths[0])
+                         if len(args.paths) == 1 and not args.staged else None)
+            if (candidate is None or not gitutil.safe_path(candidate, root)
+                    or not candidate.is_file()):
+                raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
+            cfg = profile.load_profile(profile.profile_path())
+            try:
+                cfg.license_spdx, _ = license_detect.detect_license(root)
+            except ValueError as exc:
+                raise ValueError(f"{exc}; run devstamp init with an explicit --license") from exc
+            cfg.validate()
+            global_fallback = True
         reason = "selection_failed"
-        return _run_sources(args, root, cfg)
+        return _run_sources(args, root, cfg, global_fallback=global_fallback)
     except ERRORS:
         if args.output == "text":
             raise

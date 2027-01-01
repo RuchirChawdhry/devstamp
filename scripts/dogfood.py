@@ -141,6 +141,22 @@ def main():
         second.mkdir()
         run(["git", "init", "-q"], cwd=second)
         shutil.copyfile(ROOT / "tests/fixtures/licenses/Apache-2.0.txt", second / "LICENSE")
+        single = second / "single.py"
+        single.write_text("print('global fallback')\n", encoding="utf-8")
+        run(["git", "add", "--", single.name], cwd=second)
+        original = single.read_bytes()
+        index = run(["git", "ls-files", "-s"], cwd=second)
+        run([cli, "stamp", ".", "--dry-run"], cwd=second, env=env, code=1)
+        run([cli, "stamp", single.name, "--dry-run"], cwd=second, env=env)
+        assert single.read_bytes() == original
+        run([cli, "stamp", single.name], cwd=second, env=env)
+        assert "SPDX-License-Identifier: Apache-2.0" in single.read_text()
+        assert "Example Dev" in single.read_text()
+        assert not (second / ".devstamp.toml").exists()
+        assert not (second / ".reuse").exists()
+        assert run(["git", "ls-files", "-s"], cwd=second) == index
+        run([cli, "check", single.name], cwd=second, env=env)
+        run(["git", "add", "--", single.name], cwd=second)
         run([cli, "init"], cwd=second, env=env)
         assert 'spdx = "Apache-2.0"' in (second / ".devstamp.toml").read_text()
         assert 'name = "Example Dev"' in (second / ".devstamp.toml").read_text()
