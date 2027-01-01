@@ -48,7 +48,7 @@ def main():
         run([uv, "pip", "install", "--python", reuse_python, "reuse[charset-normalizer]==6.3.0"])
         exe = reuse_bin / ("reuse.exe" if os.name == "nt" else "reuse")
         env = {**os.environ, "DEVSTAMP_REUSE": str(exe), "PYTHONUTF8": "1",
-               "PYTHONIOENCODING": "utf-8", "DEVSTAMP_PROFILE": str(temp / "identity.toml")}
+               "PYTHONIOENCODING": "utf-8", "DEVSTAMP_PROFILE": str(temp / "identity.yml")}
         repo = temp / "example repo"
         repo.mkdir()
         run(["git", "init", "-q"], cwd=repo)
@@ -71,8 +71,20 @@ def main():
         index_before = run(["git", "ls-files", "-s"], cwd=repo)
         def dev(*args, code=0):
             return run([cli, *args], cwd=repo, env=env, code=code)
-        dev("profile", "set", "--name", "Example Dev", "--email", "dev@example.com",
-            "--github", "github.com/example", "--blog", "https://example.com")
+        git_profile = temp / "gitconfig"
+        git_profile.write_text("[user]\n  name = Example Dev\n  email = dev@example.com\n")
+        env["GIT_CONFIG_GLOBAL"] = str(git_profile)
+        run([cli, "init", "--global"], cwd=temp, env=env)
+        location = Path(env["DEVSTAMP_PROFILE"])
+        yaml = YAML(typ="safe")
+        data = yaml.load(location.read_text())
+        assert all(v is False for v in data["options"].values())
+        data["identity"]["url"] = "github.com/example"
+        data["handles"].update(blog="https://example.com", pypi="https://pypi.org/user/example/",
+                               nuget="https://www.nuget.org/profiles/example")
+        data["options"].update(blog=True, pypi=True)
+        with location.open("w", encoding="utf-8") as f:
+            yaml.dump(data, f)
         dev("profile", "show")
         dev("init")
         dev("check", "main.py", code=1)
@@ -101,6 +113,8 @@ def main():
             assert "SPDX-License-Identifier: MIT" in (repo / name).read_text()
             assert "github.com/example" in (repo / name).read_text()
             assert "https://example.com" in (repo / name).read_text()
+            assert "https://pypi.org/user/example/" in (repo / name).read_text()
+            assert "https://www.nuget.org/profiles/example" not in (repo / name).read_text()
         for name in ("legacy.py", "vendor/lib.py", "gen/auto.py"):
             assert (repo / name).read_text() == files[name]
         before = {name: (repo / name).read_bytes() for name in chosen}

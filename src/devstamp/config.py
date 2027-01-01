@@ -9,6 +9,7 @@ from pathlib import Path
 CONFIG_FILENAME = ".devstamp.toml"
 TEMPLATE_DIR = ".reuse/templates"
 TEMPLATE_FILENAME = "devstamp.jinja2"
+LINK_KEYS = ("website", "linkedin", "pypi", "npm", "luarocks", "nuget")
 
 
 @dataclass
@@ -19,9 +20,15 @@ class DevStampConfig:
     blog: str | None = None
     license_spdx: str = ""
     owned_paths: list[str] = field(default_factory=list)
+    links: dict[str, str] = field(default_factory=dict)
 
     def validate(self) -> None:
-        for value in (self.name, self.email, self.url, self.blog, self.license_spdx):
+        if not isinstance(self.links, dict) or set(self.links) - set(LINK_KEYS) or any(
+            not isinstance(v, str) for v in self.links.values()
+        ):
+            raise ValueError("invalid author profile links")
+        for value in (self.name, self.email, self.url, self.blog, self.license_spdx,
+                      *self.links.values()):
             if value is None:
                 continue
             if not isinstance(value, str) or not value.strip() or any(
@@ -35,7 +42,8 @@ class DevStampConfig:
         return self.name + (f" <{self.email}>" if self.email else "")
 
     def branding(self) -> list[str]:
-        return [v for v in (self.name, self.url, self.blog) if v]
+        return [v for v in (self.name, self.url, self.links.get("website"), self.blog,
+                           *(self.links.get(k) for k in LINK_KEYS if k != "website")) if v]
 
 
 def load_config(repo_root: Path) -> DevStampConfig | None:
@@ -59,6 +67,7 @@ def load_config(repo_root: Path) -> DevStampConfig | None:
         blog=identity.get("blog"),
         license_spdx=license_data.get("spdx", ""),
         owned_paths=include,
+        links=data.get("links", {}),
     )
     cfg.validate()
     return cfg
@@ -72,6 +81,9 @@ def config_text(cfg: DevStampConfig) -> str:
     for key, value in (("email", cfg.email), ("url", cfg.url), ("blog", cfg.blog)):
         if value:
             lines.append(f"{key} = {q(value)}")
+    if cfg.links:
+        lines += ["", "[links]"]
+        lines += [f"{key} = {q(cfg.links[key])}" for key in LINK_KEYS if key in cfg.links]
     lines += ["", "[license]", f"spdx = {q(cfg.license_spdx)}"]
     if cfg.owned_paths:
         lines += ["", "[ownership]", f"include = {q(cfg.owned_paths)}"]

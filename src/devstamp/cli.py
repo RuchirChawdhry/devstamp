@@ -67,12 +67,31 @@ def init(
     blog: Blog = None,
     license_spdx: Annotated[str | None, Parameter(name="--license", help="Override license detection")] = None,
     from_profile: Annotated[bool, Parameter(show=False)] = False,
+    global_config: Annotated[bool, Parameter(name="--global", help="Create a global YAML identity from Git")] = False,
+    force: Annotated[bool, Parameter(help="Replace the global profile (with --global only)")] = False,
 ) -> int:
     """Initialize using your saved identity and detected license.
 
-    Your name, email, primary URL and blog can appear in public source headers.
+    --global writes the reusable YAML profile from Git without initializing a repository.
+    Your name, email and enabled profile links can appear in public source headers.
     Contact overrides apply only to this repository.
     """
+    if global_config:
+        if from_profile or license_spdx is not None:
+            raise ValueError("--global does not accept a repository license or --from-profile")
+        git_name, git_email = profile.git_identity(Path.cwd())
+        identity_name = name if name is not None else git_name
+        if not identity_name:
+            raise ValueError("Git user.name is not set; use --name or configure Git globally")
+        cfg = DevStampConfig(name=identity_name, email=email if email is not None else git_email,
+                             url=url, blog=blog)
+        path = profile.profile_path()
+        profile.save_profile(path, cfg, force=force)
+        print(f"Saved global identity: {path}")
+        print("Identity can appear in public headers. Review the YAML before stamping.")
+        return 0
+    if force:
+        raise ValueError("--force is only supported with --global")
     root = _repository()
     if from_profile and any(v is not None for v in (name, email, url, blog)):
         raise ValueError("--from-profile cannot be combined with direct identity options")
@@ -108,7 +127,7 @@ def set_profile(
 @profiles.command(name="show")
 def show_profile() -> int:
     """Show the saved identity."""
-    print(profile.display_profile(profile.load_profile(profile.profile_path())))
+    print(profile.display_profile(profile.read_profile(profile.profile_path())), end="")
     return 0
 
 

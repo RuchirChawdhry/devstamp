@@ -41,17 +41,64 @@ Email, GitHub/primary URL and blog are optional; the year defaults to the curren
 
 ## One identity, many repositories
 
-Set up your profile once, then initialize each repository:
+Create your global YAML profile once, from your machine's Git configuration:
 
 ```powershell
-devstamp profile set --name "Example Developer" --github "github.com/example" --blog "https://example.com"
+devstamp init --global
 devstamp profile show
+# Once in each Git repository:
 devstamp init
 ```
 
-By default, init uses your saved profile; pass --name for a completely separate identity or supply --email, --github or --blog to override just that field locally. The profile itself stays unchanged.
+Global initialization reads Git's global (then system) user.name and user.email,
+never a repository-local identity. It works outside repositories. Review the
+identity before stamping: the name and email may appear in public source headers.
+Optional profile links are disabled by default.
 
-The profile is stored in `%APPDATA%/devstamp/identity.toml` on Windows and `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.toml` on Linux/macOS. You can override its location with `DEVSTAMP_PROFILE`. `profile set --force` explicitly replaces the saved identity; existing repositories keep their own snapshot. No default license is set globally.
+Edit `identity.yml` directly. Set the URL under `handles` and turn on the
+corresponding boolean in `options` to include it in newly initialized repositories.
+
+```yaml
+identity:
+  name: Example Developer
+  email: dev@example.com
+  url: null
+handles:
+  blog: null
+  website: https://example.com
+  linkedin: null
+  pypi: null
+  npm: null
+  luarocks: null
+  nuget: null
+options:
+  blog: false
+  website: true
+  linkedin: false
+  pypi: false
+  npm: false
+  luarocks: false
+  nuget: false
+```
+
+The example enables the website only; the generated profile starts with all
+seven options off. Use full public profile URLs, not credentials. An enabled
+option needs a nonempty URL. `identity.url` is the optional primary author
+URL (e.g. GitHub), also empty by default.
+
+The global profile lives at `%APPDATA%/devstamp/identity.yml` on Windows or
+`${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml` on Linux/macOS.
+`DEVSTAMP_PROFILE` overrides the path. Existing default `identity.toml`
+profiles remain readable until a YAML profile exists; they are not modified.
+`devstamp init --global --force` explicitly replaces an existing YAML profile.
+Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
+writes an explicit profile rather than using Git.
+
+Normal init uses the saved profile automatically, detects the repository license,
+and snapshots only enabled links. Pass --name for a separate identity or
+--email, --github or --blog for local overrides. Later global edits never
+modify existing repository configs/templates or headers. No default license is
+set globally.
 
 License detection runs offline: DevStamp matches the complete text of common licenses in root LICENSE, LICENCE or COPYING files against canonical SPDX fingerprints and checks explicit single-license declarations in pyproject.toml and package.json for consistency. If evidence is missing, unrecognized or conflicting, initialization stops without writing anything. Use `devstamp init --license MIT` only to explicitly select the actual license. This does not apply a license to the repository or change existing license files.
 
