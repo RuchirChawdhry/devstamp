@@ -2,12 +2,13 @@
 
 Give your own source code a consistent developer identity and machine-readable license header without reimplementing language-specific comments.
 
-DevStamp is an MIT-licensed Python CLI. It invokes the separately installed [REUSE](https://reuse.software/) CLI (GPL-3.0-or-later) as an external process; it does not bundle or import REUSE. Python 3.11 or later and Git are required.
+DevStamp is an MIT-licensed Python CLI. It invokes the separate [REUSE](https://reuse.software/) CLI (GPL-3.0-or-later) as an external process; it does not bundle or import REUSE. Python 3.11 or later and Git are required.
 
 ## Install locally
 
+For uv users, install only DevStamp:
+
 ```powershell
-uv tool install 'reuse[charset-normalizer]==6.3.0'
 task install
 ```
 
@@ -16,11 +17,21 @@ when the version number has not changed. Pull the desired Git revision first;
 it does not switch branches or pull code. Without Task, run
 `uv tool install --force --reinstall-package devstamp --from . devstamp`.
 
-For development, use `task setup`, `task test`, `task lint`, `task dogfood` and `task build`.
+REUSE remains a separate pip-only requirement (`reuse[charset-normalizer]==6.3.0`);
+DevStamp does not bundle or import it. An existing `reuse` executable on PATH is
+preferred. Set `DEVSTAMP_REUSE` to the full path of another REUSE executable file
+to override both PATH and uv; missing paths and directories are rejected.
+
+With uv but no existing REUSE, the first executing `devstamp stamp` provisions the
+pinned requirement through an isolated `uv tool run` environment. This uses uv's
+cache rather than a global REUSE tool installation and may download on first use.
+`init`, dry-run and `check` do not invoke REUSE.
+
+For development, use `task setup`, `task test`, `task lint`, `task dogfood`,
+`task dogfood:auto-reuse` and `task build`.
 The test task writes pytest-context diagnostics to `.artifacts/pytest-context.jsonl`.
 Inspect a failing run with `uv run pytest-context first --file .artifacts/pytest-context.jsonl`.
 The plugin is a development dependency only.
-Set `DEVSTAMP_REUSE` to the full path of a separate REUSE executable if it is not on PATH.
 
 ## Example
 

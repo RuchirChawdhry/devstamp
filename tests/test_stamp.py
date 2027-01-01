@@ -29,7 +29,7 @@ def _mock_reuse_success(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     mock = MagicMock(side_effect=fake)
     monkeypatch.setattr(reuse, "annotate", mock)
-    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: "/fake/reuse")
+    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: ["/fake/reuse"])
     return mock
 
 
@@ -115,7 +115,7 @@ def test_stamp_preserves_shebang(git_repo: Path, monkeypatch: pytest.MonkeyPatch
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(reuse, "annotate", fake_annotate)
-    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: "/fake/reuse")
+    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: ["/fake/reuse"])
 
     rc = cli.main(["stamp", str(script)])
     assert rc == 0
@@ -163,7 +163,7 @@ def test_stamp_deterministic_repeat(
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(reuse, "annotate", fake_annotate)
-    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: "/fake/reuse")
+    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: ["/fake/reuse"])
 
     rc1 = cli.main(["stamp", str(tracked_file)])
     assert rc1 == 0
@@ -201,7 +201,7 @@ def test_stamp_reuse_fails(
         )
     )
     monkeypatch.setattr(reuse, "annotate", mock)
-    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: "/fake/reuse")
+    monkeypatch.setattr(reuse, "find_reuse_executable", lambda: ["/fake/reuse"])
 
     rc = cli.main(["stamp", str(tracked_file)])
     assert rc == 1

@@ -1,6 +1,7 @@
 """Build, install and exercise the actual wheel with a separate REUSE CLI."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -25,7 +26,7 @@ def run(args, *, cwd=ROOT, env=None, code=0):
     return result.stdout
 
 
-def main():
+def explicit_reuse():
     uv = shutil.which("uv")
     assert uv
     artifacts = ROOT / ".artifacts"
@@ -167,6 +168,104 @@ def main():
         run([cli, "check", "--staged"], cwd=second, env=env)
         assert "SPDX-License-Identifier: Apache-2.0" in (second / "new file.py").read_text()
         print("PASS: clean wheel, real REUSE, five languages, idempotence, exclusions, index, staged safety, reusable profile.")
+
+
+def _expose_executable(executable: str, directory: Path) -> None:
+    source = Path(executable)
+    target = directory / source.name
+    try:
+        target.symlink_to(source)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def _auto_env(temp: Path, uv: str, git: str) -> dict[str, str]:
+    """Build a child environment with no REUSE executable on PATH."""
+    tools = temp / "path-tools"
+    tools.mkdir()
+    _expose_executable(uv, tools)
+    entries = [
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if entry and shutil.which("reuse", path=entry) is None
+    ]
+    path = os.pathsep.join([str(tools), *entries])
+    if shutil.which("git", path=path) is None:
+        _expose_executable(git, tools)
+        path = os.pathsep.join([str(tools), *entries])
+    env = {
+        **os.environ,
+        "PATH": path,
+        "UV_CACHE_DIR": str(temp / "uv-cache"),
+        "UV_TOOL_DIR": str(temp / "uv-tool-dir"),
+        "UV_TOOL_BIN_DIR": str(temp / "uv-tool-bin"),
+        "UV_NO_CONFIG": "1",
+        "DEVSTAMP_PROFILE": str(temp / "devstamp.yml"),
+        "GIT_CONFIG_GLOBAL": str(temp / "gitconfig"),
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
+    # Only the child environment is changed; the caller's environment is untouched.
+    env.pop("DEVSTAMP_REUSE", None)
+    assert shutil.which("reuse", path=path) is None
+    assert shutil.which("uv", path=path)
+    assert shutil.which("git", path=path)
+    return env
+
+
+def auto_reuse():
+    """Exercise the automatic uv fallback without a global REUSE installation."""
+    uv = shutil.which("uv")
+    git = shutil.which("git")
+    assert uv and git
+    with tempfile.TemporaryDirectory(prefix="dogfood-auto-") as path:
+        temp = Path(path)
+        env = _auto_env(temp, uv, git)
+        Path(env["GIT_CONFIG_GLOBAL"]).write_text(
+            "[user]\n  name = Auto Dev\n  email = auto@example.com\n", encoding="utf-8"
+        )
+        dist = temp / "dist"
+        run([uv, "--no-config", "build", "--out-dir", dist], env=env)
+        wheel = next(dist.glob("*.whl"))
+        venv = temp / "venv"
+        run([uv, "--no-config", "venv", venv], env=env)
+        bindir = venv / ("Scripts" if os.name == "nt" else "bin")
+        python = bindir / ("python.exe" if os.name == "nt" else "python")
+        cli = bindir / ("devstamp.exe" if os.name == "nt" else "devstamp")
+        run([uv, "--no-config", "pip", "install", "--python", python, wheel], env=env)
+
+        repo = temp / "auto repo"
+        repo.mkdir()
+        run(["git", "init", "-q"], cwd=repo, env=env)
+        for name in ("first.py", "second.py"):
+            (repo / name).write_text(f"print('{name}')\n", encoding="utf-8")
+        run([cli, "init", "--name", "Auto Dev", "--license", "MIT"], cwd=repo, env=env)
+        run(["git", "add", "."], cwd=repo, env=env)
+
+        assert "DEVSTAMP_REUSE" not in env
+        assert shutil.which("reuse", path=env["PATH"]) is None
+        run([cli, "stamp", "first.py"], cwd=repo, env=env)
+        assert "SPDX-License-Identifier: MIT" in (repo / "first.py").read_text()
+        cache = Path(env["UV_CACHE_DIR"])
+        assert cache.is_dir() and any(cache.iterdir())
+
+        # A distinct second file forces REUSE to run again. Offline mode proves
+        # that the second invocation uses the first invocation's isolated cache.
+        cached_env = {**env, "UV_OFFLINE": "1"}
+        run([cli, "stamp", "second.py"], cwd=repo, env=cached_env)
+        assert "SPDX-License-Identifier: MIT" in (repo / "second.py").read_text()
+        print("PASS: automatic isolated uv REUSE fallback and cached second stamp.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--auto-reuse", action="store_true", help="dogfood the automatic uv REUSE fallback"
+    )
+    args = parser.parse_args()
+    if args.auto_reuse:
+        return auto_reuse()
+    return explicit_reuse()
 
 
 if __name__ == "__main__":
