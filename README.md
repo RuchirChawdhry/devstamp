@@ -173,3 +173,16 @@ File paths use repository-relative forward slashes. An outside path is reported 
 ## License
 
 MIT. REUSE is separately obtained and remains under its own licensing terms.
+
+## Repository workflow
+
+Changes to the default branch go through pull requests. The required CI gate,
+`required-ci`, runs on both Windows and Linux and fails if either quality job
+does not succeed. Use squash merging and enable auto-merge after the PR is ready:
+
+```powershell
+gh pr merge --auto --squash
+```
+
+No human approval is required for the solo-maintainer workflow. Direct pushes,
+force pushes, and deletion of the default branch are blocked.
