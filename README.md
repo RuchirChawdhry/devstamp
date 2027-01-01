@@ -105,6 +105,19 @@ creates or replaces the current YAML profile and leaves legacy files intact.
 Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
 writes an explicit profile rather than using Git.
 
+For one explicitly named file, you can skip repository initialization:
+```powershell
+devstamp stamp src/main.py --dry-run
+devstamp stamp src/main.py
+devstamp check src/main.py
+```
+An existing valid repository configuration takes precedence. Otherwise, DevStamp
+uses the saved global profile and detects the repository's license without
+creating a local configuration or template. If the license cannot be detected,
+initialize the repository with an explicit license. Directory, multiple-file,
+whole-repo and staged selections still require `devstamp init`.
+A malformed or unsafe local configuration is an error, never a reason to fall back.
+
 Normal init uses the saved profile automatically, detects the repository license,
 and snapshots only enabled links. Pass --name for a separate identity or
 --email, --github or --blog for local overrides. Later global edits never
