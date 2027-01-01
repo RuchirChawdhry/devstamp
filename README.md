@@ -212,7 +212,7 @@ MIT. REUSE is separately obtained and remains under its own licensing terms.
 ## Repository workflow
 
 Changes to the default branch go through pull requests. The required CI gate,
-`required-ci`, runs on Windows, Linux and macOS and fails if any quality job
+`required-ci`, runs on Windows and Linux and fails if any quality job
 does not succeed. Use squash merging and enable auto-merge after the PR is ready:
 
 ```powershell
