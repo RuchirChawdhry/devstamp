@@ -32,3 +32,7 @@ tasks:
     desc: Install the built wheel in a clean environment and run real REUSE against isolated source files
     cmds:
       - uv run python scripts/dogfood.py
+  dogfood:auto-reuse:
+    desc: Run the built wheel using automatic isolated uv REUSE provisioning
+    cmds:
+      - uv run python scripts/dogfood.py --auto-reuse

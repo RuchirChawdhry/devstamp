@@ -1,7 +1,7 @@
 """Wrapper for the external REUSE CLI (version 6.3.0+).
 
 REUSE is a separate GPL-licensed tool. We invoke it via subprocess only;
-we never import, vendor, or auto-install it.
+we never import, vendor, or globally install it.
 """
 
 from __future__ import annotations
@@ -20,29 +20,44 @@ class ReuseError(RuntimeError):
     """Raised when the REUSE CLI exits with an error."""
 
 
-def find_reuse_executable() -> str:
-    """Locate the REUSE executable.
+REUSE_REQUIREMENT = "reuse[charset-normalizer]==6.3.0"
 
-    Checks DEVSTAMP_REUSE environment variable first, then PATH.
+
+def find_reuse_executable() -> list[str]:
+    """Return the complete subprocess argv prefix for REUSE.
+
+    Checks DEVSTAMP_REUSE environment variable first, then PATH, then uv.
     """
     override = os.environ.get("DEVSTAMP_REUSE")
-    if override:
-        if shutil.which(override):
-            return override
-        # Maybe it's a direct path
-        if Path(override).exists():
-            return override
+    if override is not None:
+        if override:
+            if shutil.which(override):
+                return [override]
+            # Maybe it's a direct path to an executable file.
+            if Path(override).is_file():
+                return [override]
         raise ReuseNotFoundError(
             f"DEVSTAMP_REUSE='{override}' not found. "
-            "Set it to a valid REUSE executable path."
+            "Set it to a valid REUSE executable file."
         )
     exe = shutil.which("reuse")
     if exe:
-        return exe
+        return [exe]
+    uv = shutil.which("uv")
+    if uv:
+        return [
+            uv,
+            "--no-config",
+            "tool",
+            "run",
+            "--isolated",
+            "--from",
+            REUSE_REQUIREMENT,
+            "reuse",
+        ]
     raise ReuseNotFoundError(
-        "REUSE CLI not found on PATH. "
-        "Install it with: uv tool install 'reuse[charset-normalizer]==6.3.0' "
-        "or set DEVSTAMP_REUSE to the executable path."
+        "REUSE CLI not found on PATH and uv is not available. "
+        "Install REUSE 6.3.0 or uv, or set DEVSTAMP_REUSE to a valid REUSE executable file."
     )
 
 
@@ -60,9 +75,7 @@ def annotate(
     Uses --skip-existing to preserve preexisting notices and a custom
     Jinja2 template from .reuse/templates/.
     """
-    exe = find_reuse_executable()
-    cmd = [
-        exe,
+    cmd = find_reuse_executable() + [
         "--root",
         str(repo_root),
         "annotate",
@@ -93,23 +106,31 @@ def annotate(
         text=True,
         timeout=60,
         check=False,
+        shell=False,
     )
 
 
 def lint_file(path: Path, *, repo_root: Path) -> subprocess.CompletedProcess[str]:
     """Run `reuse lint-file` on a single file (read-only check)."""
-    exe = find_reuse_executable()
     try:
         rel = str(path.relative_to(repo_root))
     except ValueError:
         rel = str(path)
+    cmd = find_reuse_executable() + [
+        "--root",
+        str(repo_root),
+        "lint-file",
+        "--",
+        rel,
+    ]
     return subprocess.run(
-        [exe, "--root", str(repo_root), "lint-file", "--", rel],
+        cmd,
         cwd=repo_root,
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
+        shell=False,
     )
 
 
