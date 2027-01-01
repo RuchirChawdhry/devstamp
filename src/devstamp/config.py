@@ -1,15 +1,24 @@
 """Read and write explicit per-repository DevStamp identity."""
 from __future__ import annotations
 
-import json
-import tomllib
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_FILENAME = ".devstamp.toml"
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+CONFIG_FILENAME = ".devstamp.yml"
 TEMPLATE_DIR = ".reuse/templates"
 TEMPLATE_FILENAME = "devstamp.jinja2"
 LINK_KEYS = ("website", "linkedin", "pypi", "npm", "luarocks", "nuget")
+
+
+def _yaml() -> YAML:
+    yaml = YAML(typ="safe", pure=True)
+    yaml.default_flow_style = False
+    yaml.sort_base_mapping_type_on_output = False
+    return yaml
 
 
 @dataclass
@@ -50,13 +59,18 @@ def load_config(repo_root: Path) -> DevStampConfig | None:
     path = repo_root / CONFIG_FILENAME
     if not path.exists():
         return None
-    with path.open("rb") as f:
-        data = tomllib.load(f)
+    content = path.read_text(encoding="utf-8-sig")
+    try:
+        data = _yaml().load(content)
+    except YAMLError as exc:
+        raise ValueError("invalid DevStamp configuration YAML") from exc
+    if not isinstance(data, dict) or not data:
+        raise ValueError("DevStamp configuration must be a nonempty YAML mapping")
     identity = data.get("identity", {})
     license_data = data.get("license", {})
     ownership = data.get("ownership", {})
     if not all(isinstance(section, dict) for section in (identity, license_data, ownership)):
-        raise ValueError("identity, license and ownership must be TOML tables")
+        raise ValueError("identity, license and ownership must be YAML mappings")
     include = ownership.get("include", [])
     if not isinstance(include, list) or not all(isinstance(p, str) for p in include):
         raise ValueError("ownership.include must be a list of paths")
@@ -75,19 +89,19 @@ def load_config(repo_root: Path) -> DevStampConfig | None:
 
 def config_text(cfg: DevStampConfig) -> str:
     cfg.validate()
-    def q(value):
-        return json.dumps(value, ensure_ascii=False)
-    lines = ["[identity]", f"name = {q(cfg.name)}"]
+    identity = {"name": cfg.name}
     for key, value in (("email", cfg.email), ("url", cfg.url), ("blog", cfg.blog)):
         if value:
-            lines.append(f"{key} = {q(value)}")
+            identity[key] = value
+    data = {"identity": identity}
     if cfg.links:
-        lines += ["", "[links]"]
-        lines += [f"{key} = {q(cfg.links[key])}" for key in LINK_KEYS if key in cfg.links]
-    lines += ["", "[license]", f"spdx = {q(cfg.license_spdx)}"]
+        data["links"] = {key: cfg.links[key] for key in LINK_KEYS if key in cfg.links}
+    data["license"] = {"spdx": cfg.license_spdx}
     if cfg.owned_paths:
-        lines += ["", "[ownership]", f"include = {q(cfg.owned_paths)}"]
-    return "\n".join(lines) + "\n"
+        data["ownership"] = {"include": list(cfg.owned_paths)}
+    stream = io.StringIO()
+    _yaml().dump(data, stream)
+    return stream.getvalue()
 
 
 def template_text(cfg: DevStampConfig) -> str:

@@ -118,32 +118,6 @@ def test_missing_git_name_and_explicit_override(global_git, tmp_path, monkeypatc
     assert profile.load_profile(global_git).name == "Explicit"
 
 
-@pytest.mark.parametrize("extension", ["yml", "toml"])
-def test_legacy_default_profile_still_reads(tmp_path, monkeypatch, extension):
-    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
-    monkeypatch.setattr(profile, "platform", "linux")
-    monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: tmp_path / "devstamp")
-    monkeypatch.setattr(profile, "_old_profile_path", lambda: tmp_path / "old-config/identity.yml")
-    path = profile.profile_path()
-    assert path == tmp_path / "devstamp/devstamp.yml"
-    legacy = path.with_name(f"identity.{extension}")
-    legacy.parent.mkdir(parents=True)
-    content = ('[identity]\nname = "Existing"\nblog = "https://example.test"\n'
-               if extension == "toml" else
-               "identity:\n  name: Existing\nhandles:\n  blog: https://example.test\n"
-               "options:\n  blog: true\n")
-    legacy.write_text(content, encoding="utf-8")
-    cfg = profile.load_profile(path)
-    assert cfg.name == "Existing"
-    assert cfg.blog == "https://example.test"
-    assert not path.exists()
-    with pytest.raises(FileExistsError):
-        profile.save_profile(path, config.DevStampConfig(name="New"))
-    profile.save_profile(path, config.DevStampConfig(name="New"), force=True)
-    assert profile.load_profile(path).name == "New"
-    assert legacy.read_text(encoding="utf-8") == content
-
-
 def test_override_and_no_global_license(tmp_path, global_git, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["init", "--global", "--license", "MIT"]) == 1
@@ -167,36 +141,6 @@ def test_native_platformdirs_path_and_override(tmp_path, monkeypatch):
     override = tmp_path / "custom.yml"
     monkeypatch.setenv("DEVSTAMP_PROFILE", str(override))
     assert profile.profile_path() == override
-
-
-@pytest.mark.parametrize("extension", ["yml", "toml"])
-def test_old_platform_location_read_only_fallback(tmp_path, monkeypatch, extension):
-    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
-    new_dir = tmp_path / "new-platform-config"
-    old = tmp_path / "old-config" / "identity.yml"
-    monkeypatch.setattr(profile, "platform", "linux")
-    monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: new_dir)
-    monkeypatch.setattr(profile, "_old_profile_path", lambda: old)
-    existing = old.with_suffix("." + extension)
-    existing.parent.mkdir()
-    if extension == "toml":
-        content = '[identity]\nname = "Legacy User"\n'
-    else:
-        content = "identity:\n  name: Legacy User\n"
-    existing.write_text(content, encoding="utf-8")
-    path = profile.profile_path()
-    assert profile.load_profile(path).name == "Legacy User"
-    assert not path.exists()
-    with pytest.raises(FileExistsError):
-        profile.save_profile(path, config.DevStampConfig(name="New"))
-    assert existing.read_text() == content
-    profile.save_profile(path, config.DevStampConfig(name="New"), force=True)
-    assert profile.load_profile(path).name == "New"
-    assert existing.read_text() == content
-    missing = tmp_path / "explicit.yml"
-    monkeypatch.setenv("DEVSTAMP_PROFILE", str(missing))
-    with pytest.raises(ValueError, match="No saved developer identity"):
-        profile.load_profile(missing)
 
 
 @pytest.fixture
@@ -228,7 +172,7 @@ def test_macos_xdg_path(mac_home, monkeypatch, custom_xdg):
 
 @pytest.mark.parametrize("extension", ["yml", "toml"])
 @pytest.mark.parametrize("custom_xdg", [False, True])
-def test_macos_application_support_fallback(mac_home, monkeypatch, extension, custom_xdg):
+def test_macos_application_support_legacy_not_read(mac_home, monkeypatch, extension, custom_xdg):
     if custom_xdg and os.name == "nt":
         pytest.skip("POSIX XDG paths are tested on the Linux/macOS runners")
     base = mac_home / (".config" if not custom_xdg else "custom-config")
@@ -241,13 +185,10 @@ def test_macos_application_support_fallback(mac_home, monkeypatch, extension, cu
     native.write_text(content, encoding="utf-8")
     path = profile.profile_path()
     assert path == base / "devstamp/devstamp.yml"
-    assert profile.load_profile(path).name == "Previous"
+    # Old macOS locations are never read as a fallback.
+    with pytest.raises(ValueError, match="No saved developer identity"):
+        profile.load_profile(path)
     assert not path.exists()
-    with pytest.raises(FileExistsError):
-        profile.save_profile(path, config.DevStampConfig(name="New"))
-    profile.save_profile(path, config.DevStampConfig(name="New"), force=True)
-    assert profile.load_profile(path).name == "New"
-    assert native.read_text(encoding="utf-8") == content
 
 
 def test_macos_explicit_profile_does_not_fall_back(mac_home, monkeypatch):
@@ -260,11 +201,30 @@ def test_macos_explicit_profile_does_not_fall_back(mac_home, monkeypatch):
         profile.load_profile(profile.profile_path())
 
 
+def test_legacy_identity_files_are_not_read(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
+    monkeypatch.setattr(profile, "platform", "linux")
+    monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: tmp_path / "devstamp")
+    path = profile.profile_path()
+    assert path == tmp_path / "devstamp/devstamp.yml"
+    legacy = path.with_name("identity.yml")
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("identity:\n  name: Legacy User\n", encoding="utf-8")
+    path.with_name("identity.toml").write_text('[identity]\nname = "Legacy User"\n',
+                                               encoding="utf-8")
+    # No fallback to legacy filenames or locations: only devstamp.yml is read.
+    with pytest.raises(ValueError, match="No saved developer identity"):
+        profile.load_profile(path)
+    # TOML content is not a valid identity profile either.
+    path.write_text('[identity]\nname = "Legacy User"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid identity profile"):
+        profile.load_profile(path)
+
+
 def test_global_init_writes_canonical_filename(tmp_path, global_git, monkeypatch):
     monkeypatch.delenv("DEVSTAMP_PROFILE")
     monkeypatch.setattr(profile, "platform", "linux")
     monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: tmp_path / "devstamp")
-    monkeypatch.setattr(profile, "_old_profile_path", lambda: tmp_path / "old/identity.yml")
     monkeypatch.chdir(tmp_path)
     assert cli.main(["init", "--global"]) == 0
     path = tmp_path / "devstamp/devstamp.yml"

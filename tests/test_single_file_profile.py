@@ -44,7 +44,7 @@ def test_single_file_preview_stamp_check(global_only, tracked_file, monkeypatch,
     mocked.assert_called_once()
     assert tracked_file.read_bytes() == HEADER.encode() + before
     assert subprocess.check_output(["git", "ls-files", "-s"], cwd=global_only) == index
-    assert not (global_only / ".devstamp.toml").exists()
+    assert not (global_only / ".devstamp.yml").exists()
     assert not (global_only / ".reuse").exists()
     capsys.readouterr()
     assert cli.main(["check", tracked_file.name, "--json"]) == 0
@@ -76,11 +76,23 @@ def test_local_config_wins(global_only, tracked_file, monkeypatch, capsys):
 
 
 def test_malformed_local_config_never_falls_back(global_only, tracked_file, monkeypatch):
-    (global_only / ".devstamp.toml").write_text("[broken")
+    (global_only / ".devstamp.yml").write_text("[broken")
     mocked = Mock()
     monkeypatch.setattr(reuse, "annotate", mocked)
     assert cli.main(["stamp", tracked_file.name]) == 1
     mocked.assert_not_called()
+
+
+def test_legacy_toml_config_is_ignored(global_only, tracked_file, monkeypatch, capsys):
+    (global_only / ".devstamp.toml").write_text(
+        '[identity]\nname = "Legacy Toml"\n[license]\nspdx = "MIT"\n', encoding="utf-8"
+    )
+    assert config.load_config(global_only) is None
+    # Batch selections still require repository initialization.
+    assert cli.main(["stamp", "--staged"]) == 1
+    assert "run devstamp init" in capsys.readouterr().err
+    # A single explicit file still falls back to the global identity.
+    assert cli.main(["stamp", tracked_file.name, "--dry-run"]) == 0
 
 
 def test_undetected_license_fails_closed(global_only, tracked_file, monkeypatch, capsys):
@@ -99,7 +111,7 @@ def test_reuse_failure_leaves_original_and_repo_clean(global_only, tracked_file,
     assert cli.main(["stamp", tracked_file.name]) == 1
     assert tracked_file.read_bytes() == before
     assert not (global_only / ".reuse").exists()
-    assert not (global_only / ".devstamp.toml").exists()
+    assert not (global_only / ".devstamp.yml").exists()
 
 
 def test_source_changed_while_reuse_running(global_only, tracked_file, monkeypatch):

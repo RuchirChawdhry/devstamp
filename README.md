@@ -42,7 +42,19 @@ A Python file receives:
 # https://example.com
 ```
 
-Email, GitHub/primary URL and blog are optional; the year defaults to the current calendar year. The generated template and identity are local to the repository. `init` will not overwrite them.
+Email, GitHub/primary URL and blog are optional; the year defaults to the current calendar year. The generated template (`.reuse/templates/devstamp.jinja2`) and identity (`.devstamp.yml`) are local to the repository. `init` will not overwrite them.
+
+The repository identity is YAML:
+
+```yaml
+identity:
+  name: Example Developer
+  email: dev@example.com
+license:
+  spdx: MIT
+```
+
+Repository configuration is YAML only; existing `.devstamp.toml` files are not read.
 
 ## One identity, many repositories
 
@@ -96,12 +108,10 @@ Global profile paths use platformdirs (with Windows roaming config):
 - Windows: `%APPDATA%/devstamp/devstamp.yml`
 - Linux and macOS: `${XDG_CONFIG_HOME:-~/.config}/devstamp/devstamp.yml`
 
-`DEVSTAMP_PROFILE` overrides the path. Existing `identity.yml` and `identity.toml`
-profiles remain readable, including pre-0.3 locations and v0.3 macOS profiles in
-`~/Library/Application Support/devstamp`. They are not moved or overwritten.
-To migrate manually, copy the profile to the new `devstamp.yml` path.
-A forceful global initialization explicitly
-creates or replaces the current YAML profile and leaves legacy files intact.
+`DEVSTAMP_PROFILE` overrides the path. Only the canonical `devstamp.yml` is read:
+legacy `identity.yml` and `identity.toml` profiles and older locations are not
+read as fallbacks. A forceful global initialization explicitly
+creates or replaces the current YAML profile.
 Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
 writes an explicit profile rather than using Git.
 

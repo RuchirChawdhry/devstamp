@@ -5,16 +5,14 @@ import io
 import os
 import subprocess
 import tempfile
-import tomllib
 from pathlib import Path
 from sys import platform
 
 from platformdirs import user_config_path
 from platformdirs.unix import Unix
-from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from .config import LINK_KEYS, DevStampConfig
+from .config import LINK_KEYS, DevStampConfig, _yaml
 
 OPTION_KEYS = ("blog", *LINK_KEYS)
 
@@ -29,33 +27,6 @@ def profile_path() -> Path:
     return user_config_path("devstamp", appauthor=False, roaming=True) / "devstamp.yml"
 
 
-def _old_profile_path() -> Path:
-    """Pre-0.3 path, for read-only migration fallback (especially macOS)."""
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming")
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "devstamp" / "identity.yml"
-
-
-def _read_path(path: Path) -> Path:
-    # Explicit overrides and arbitrary paths never consult the real user profile.
-    if os.environ.get("DEVSTAMP_PROFILE") or path != profile_path():
-        return path
-    old = _old_profile_path()
-    legacy = path.with_name("identity.yml")
-    candidates = [path, legacy, legacy.with_suffix(".toml")]
-    if platform == "darwin":
-        # v0.3 originally used macOS Application Support without XDG_CONFIG_HOME.
-        # Keep this location independently of the current XDG environment.
-        native = Path.home() / "Library/Application Support/devstamp/identity.yml"
-        candidates.extend((native, native.with_suffix(".toml")))
-    candidates.extend((old, old.with_suffix(".toml")))
-    # A broken symlink is not a reason to silently load a different identity.
-    return next((candidate for candidate in candidates
-                 if candidate.exists() or candidate.is_symlink()), path)
-
-
 def _validate_identity(cfg: DevStampConfig) -> None:
     DevStampConfig(name=cfg.name, email=cfg.email, url=cfg.url, blog=cfg.blog,
                    links=cfg.links, license_spdx="MIT").validate()
@@ -64,13 +35,6 @@ def _validate_identity(cfg: DevStampConfig) -> None:
 def _validate_path(path: Path) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("unsafe profile path")
-
-
-def _yaml() -> YAML:
-    yaml = YAML(typ="safe", pure=True)
-    yaml.default_flow_style = False
-    yaml.sort_base_mapping_type_on_output = False
-    return yaml
 
 
 def _profile_data(cfg: DevStampConfig) -> dict:
@@ -83,7 +47,6 @@ def _profile_data(cfg: DevStampConfig) -> dict:
 
 
 def read_profile(path: Path) -> dict:
-    path = _read_path(path)
     _validate_path(path)
     if not path.exists():
         raise ValueError(
@@ -97,14 +60,8 @@ def read_profile(path: Path) -> dict:
         )
     content = path.read_text(encoding="utf-8-sig")
     try:
-        if content.lstrip().startswith("[identity]"):
-            old = tomllib.loads(content).get("identity")
-            if not isinstance(old, dict) or set(old) - {"name", "email", "url", "blog"}:
-                raise ValueError("invalid legacy identity profile")
-            data = _profile_data(DevStampConfig(**old))
-        else:
-            data = _yaml().load(content)
-    except (YAMLError, TypeError) as exc:
+        data = _yaml().load(content)
+    except YAMLError as exc:
         raise ValueError("invalid identity profile YAML") from exc
     if not isinstance(data, dict) or set(data) - {"identity", "handles", "options"}:
         raise ValueError("invalid identity profile")
@@ -160,8 +117,7 @@ def git_identity(cwd: Path) -> tuple[str | None, str | None]:
 def save_profile(path: Path, cfg: DevStampConfig, *, force: bool = False) -> None:
     _validate_identity(cfg)
     _validate_path(path)
-    existing = _read_path(path)
-    if (existing.exists() or existing.is_symlink()) and not force:
+    if (path.exists() or path.is_symlink()) and not force:
         raise FileExistsError("identity profile already exists; use --force to replace it")
     content = display_profile(_profile_data(cfg))
     path.parent.mkdir(parents=True, exist_ok=True)
