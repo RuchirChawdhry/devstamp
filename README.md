@@ -86,11 +86,17 @@ seven options off. Use full public profile URLs, not credentials. An enabled
 option needs a nonempty URL. `identity.url` is the optional primary author
 URL (e.g. GitHub), also empty by default.
 
-The global profile lives at `%APPDATA%/devstamp/identity.yml` on Windows or
-`${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml` on Linux/macOS.
-`DEVSTAMP_PROFILE` overrides the path. Existing default `identity.toml`
-profiles remain readable until a YAML profile exists; they are not modified.
-`devstamp init --global --force` explicitly replaces an existing YAML profile.
+Global profile paths use platformdirs (with Windows roaming config):
+
+- Windows: `%APPDATA%/devstamp/identity.yml`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml`
+- macOS: `~/Library/Application Support/devstamp/identity.yml` by default.
+
+`DEVSTAMP_PROFILE` overrides the path. Existing default `identity.toml` and
+pre-0.3 profiles (including macOS's previous `~/.config/devstamp` location)
+remain readable and are not moved or overwritten. To migrate manually, copy the
+profile to the new platformdirs path. A forceful global initialization explicitly
+creates or replaces the current YAML profile and leaves legacy files intact.
 Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
 writes an explicit profile rather than using Git.
 
@@ -177,7 +183,7 @@ MIT. REUSE is separately obtained and remains under its own licensing terms.
 ## Repository workflow
 
 Changes to the default branch go through pull requests. The required CI gate,
-`required-ci`, runs on both Windows and Linux and fails if either quality job
+`required-ci`, runs on Windows, Linux and macOS and fails if any quality job
 does not succeed. Use squash merging and enable auto-merge after the PR is ready:
 
 ```powershell

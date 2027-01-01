@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-slim, windows-2025]
+        os: [ubuntu-slim, windows-2025, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,14 +31,27 @@ jobs:
         with:
           python-version: '3.14.7'
       - uses: RuchirChawdhry/ci-workflows/actions/setup-task@6886d900835322aad2eed0e73109e0ce0e15f3c8
+        if: runner.os != 'macOS'
       - name: Install locked development dependencies
         run: uv sync --locked --group dev
       - name: Lint
+        if: runner.os != 'macOS'
         run: task lint
       - name: Tests
+        if: runner.os != 'macOS'
         run: task test
       - name: Package build
+        if: runner.os != 'macOS'
         run: task build
+      # Central setup-task currently supports Windows and Linux only.
+      # Run the same Taskfile commands natively on macOS.
+      - name: macOS lint, tests and build
+        if: runner.os == 'macOS'
+        run: |
+          uv run ruff check .
+          uv run python -c "from pathlib import Path; Path('.artifacts').mkdir(exist_ok=True)"
+          uv run pytest -q --context --context-file .artifacts/pytest-context.jsonl
+          uv build --out-dir .artifacts/dist
       - name: CLI smoke
         run: uv run devstamp init --help
   required-ci:

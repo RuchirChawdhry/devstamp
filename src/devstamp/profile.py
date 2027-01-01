@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from platformdirs import user_config_path
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
@@ -20,6 +21,11 @@ def profile_path() -> Path:
     override = os.environ.get("DEVSTAMP_PROFILE")
     if override:
         return Path(override).expanduser().absolute()
+    return user_config_path("devstamp", appauthor=False, roaming=True) / "identity.yml"
+
+
+def _old_profile_path() -> Path:
+    """Pre-0.3 path, for read-only migration fallback (especially macOS)."""
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming")
     else:
@@ -28,11 +34,14 @@ def profile_path() -> Path:
 
 
 def _read_path(path: Path) -> Path:
-    # Read an existing pre-YAML global profile without modifying it.
-    legacy = path.with_suffix(".toml")
-    if not os.environ.get("DEVSTAMP_PROFILE") and not path.exists() and legacy.exists():
-        return legacy
-    return path
+    # Explicit overrides and arbitrary paths never consult the real user profile.
+    if os.environ.get("DEVSTAMP_PROFILE") or path != profile_path():
+        return path
+    old = _old_profile_path()
+    candidates = (path, path.with_suffix(".toml"), old, old.with_suffix(".toml"))
+    # A broken symlink is not a reason to silently load a different identity.
+    return next((candidate for candidate in candidates
+                 if candidate.exists() or candidate.is_symlink()), path)
 
 
 def _validate_identity(cfg: DevStampConfig) -> None:
@@ -139,7 +148,8 @@ def git_identity(cwd: Path) -> tuple[str | None, str | None]:
 def save_profile(path: Path, cfg: DevStampConfig, *, force: bool = False) -> None:
     _validate_identity(cfg)
     _validate_path(path)
-    if path.exists() and not force:
+    existing = _read_path(path)
+    if (existing.exists() or existing.is_symlink()) and not force:
         raise FileExistsError("identity profile already exists; use --force to replace it")
     content = display_profile(_profile_data(cfg))
     path.parent.mkdir(parents=True, exist_ok=True)
