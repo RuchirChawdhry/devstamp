@@ -115,7 +115,18 @@ def test_missing_and_malformed_configuration(git_repo, monkeypatch, capsys):
     monkeypatch.chdir(git_repo)
     for content in (None, 'identity = "Alice"', "[identity"):
         if content:
-            (git_repo / ".devstamp.toml").write_text(content)
+            (git_repo / ".devstamp.yml").write_text(content)
+        assert check_json(capsys, 1, "--staged")["reason"] == "configuration_error"
+
+
+def test_config_rejects_duplicate_keys_and_non_mapping(git_repo, monkeypatch, capsys):
+    monkeypatch.chdir(git_repo)
+    for content in (
+        "identity:\n  name: Alice\n  name: Bob\nlicense:\n  spdx: MIT\n",
+        "- a\n- b\n",
+        "plain scalar\n",
+    ):
+        (git_repo / ".devstamp.yml").write_text(content)
         assert check_json(capsys, 1, "--staged")["reason"] == "configuration_error"
 
 

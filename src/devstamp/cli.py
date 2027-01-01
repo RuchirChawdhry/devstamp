@@ -452,7 +452,7 @@ def _execute(args: Selection) -> int:
         global_fallback = False
         if config_path.exists() or config_path.is_symlink():
             if not gitutil.safe_path(config_path, root):
-                raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
+                raise ValueError("missing or unsafe .devstamp.yml; run devstamp init")
             cfg = config_mod.load_config(root)
             if cfg is None:
                 raise ValueError("run devstamp init first")
@@ -463,7 +463,7 @@ def _execute(args: Selection) -> int:
                          if len(args.paths) == 1 and not args.staged else None)
             if (candidate is None or not gitutil.safe_path(candidate, root)
                     or not candidate.is_file()):
-                raise ValueError("missing or unsafe .devstamp.toml; run devstamp init")
+                raise ValueError("missing or unsafe .devstamp.yml; run devstamp init")
             cfg = profile.load_profile(profile.profile_path())
             try:
                 cfg.license_spdx, _ = license_detect.detect_license(root)

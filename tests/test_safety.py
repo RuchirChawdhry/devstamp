@@ -14,7 +14,7 @@ def test_existing_template_blocks_init_without_partial_config(git_repo, monkeypa
     template.parent.mkdir(parents=True)
     template.write_text("existing")
     assert cli.main(["init", "--name", "Alice", "--license", "MIT"]) == 1
-    assert not (git_repo / ".devstamp.toml").exists()
+    assert not (git_repo / ".devstamp.yml").exists()
     assert template.read_text() == "existing"
 
 

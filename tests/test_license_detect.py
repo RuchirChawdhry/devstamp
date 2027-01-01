@@ -33,7 +33,7 @@ def test_conflicting_metadata(git_repo, monkeypatch):
     shutil.copyfile(ROOT / "LICENSE", git_repo / "LICENSE")
     (git_repo / "pyproject.toml").write_text('[project]\nlicense = "Apache-2.0"\n')
     assert cli.main(["init", "--name", "Alice"]) == 1
-    assert not (git_repo / ".devstamp.toml").exists()
+    assert not (git_repo / ".devstamp.yml").exists()
 
 
 def test_modified_license_not_guessed(git_repo, monkeypatch):
@@ -43,7 +43,7 @@ def test_modified_license_not_guessed(git_repo, monkeypatch):
     )
     (git_repo / "package.json").write_text('{"license":"MIT"}')
     assert cli.main(["init", "--name", "Alice"]) == 1
-    assert not (git_repo / ".devstamp.toml").exists()
+    assert not (git_repo / ".devstamp.yml").exists()
 
 
 def test_multiple_root_licenses_are_ambiguous(git_repo):
