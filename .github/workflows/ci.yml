@@ -1,0 +1,54 @@
+name: DevStamp CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devstamp-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-slim, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: RuchirChawdhry/ci-workflows/actions/setup-uv@6886d900835322aad2eed0e73109e0ce0e15f3c8
+        with:
+          python-version: '3.14.7'
+      - uses: RuchirChawdhry/ci-workflows/actions/setup-task@6886d900835322aad2eed0e73109e0ce0e15f3c8
+      - name: Install locked development dependencies
+        run: uv sync --locked --group dev
+      - name: Lint
+        run: task lint
+      - name: Tests
+        run: task test
+      - name: Package build
+        run: task build
+      - name: CLI smoke
+        run: uv run devstamp init --help
+  required-ci:
+    name: required-ci
+    if: ${{ always() }}
+    needs: quality
+    runs-on: ubuntu-slim
+    steps:
+      - name: Require successful quality matrix
+        env:
+          QUALITY_RESULT: ${{ needs.quality.result }}
+        run: test "$QUALITY_RESULT" = success
+
