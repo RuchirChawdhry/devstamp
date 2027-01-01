@@ -7,8 +7,10 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
+from sys import platform
 
 from platformdirs import user_config_path
+from platformdirs.unix import Unix
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
@@ -21,6 +23,9 @@ def profile_path() -> Path:
     override = os.environ.get("DEVSTAMP_PROFILE")
     if override:
         return Path(override).expanduser().absolute()
+    # Follow developer CLI conventions on macOS while keeping platformdirs.
+    if platform == "darwin":
+        return Unix("devstamp", appauthor=False, roaming=True).user_config_path / "identity.yml"
     return user_config_path("devstamp", appauthor=False, roaming=True) / "identity.yml"
 
 
@@ -38,7 +43,13 @@ def _read_path(path: Path) -> Path:
     if os.environ.get("DEVSTAMP_PROFILE") or path != profile_path():
         return path
     old = _old_profile_path()
-    candidates = (path, path.with_suffix(".toml"), old, old.with_suffix(".toml"))
+    candidates = [path, path.with_suffix(".toml")]
+    if platform == "darwin":
+        # v0.3 originally used macOS Application Support without XDG_CONFIG_HOME.
+        # Keep this location independently of the current XDG environment.
+        native = Path.home() / "Library/Application Support/devstamp/identity.yml"
+        candidates.extend((native, native.with_suffix(".toml")))
+    candidates.extend((old, old.with_suffix(".toml")))
     # A broken symlink is not a reason to silently load a different identity.
     return next((candidate for candidate in candidates
                  if candidate.exists() or candidate.is_symlink()), path)

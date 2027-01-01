@@ -89,13 +89,12 @@ URL (e.g. GitHub), also empty by default.
 Global profile paths use platformdirs (with Windows roaming config):
 
 - Windows: `%APPDATA%/devstamp/identity.yml`
-- Linux: `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml`
-- macOS: `~/Library/Application Support/devstamp/identity.yml` by default.
+- Linux and macOS: `${XDG_CONFIG_HOME:-~/.config}/devstamp/identity.yml`
 
 `DEVSTAMP_PROFILE` overrides the path. Existing default `identity.toml` and
-pre-0.3 profiles (including macOS's previous `~/.config/devstamp` location)
-remain readable and are not moved or overwritten. To migrate manually, copy the
-profile to the new platformdirs path. A forceful global initialization explicitly
+pre-0.3 profiles remain readable, as do v0.3 macOS profiles in
+`~/Library/Application Support/devstamp`. They are not moved or overwritten.
+To migrate manually, copy the profile to the new platformdirs path. A forceful global initialization explicitly
 creates or replaces the current YAML profile and leaves legacy files intact.
 Alternatively, `devstamp profile set --name "Example Developer" --github "github.com/example"`
 writes an explicit profile rather than using Git.

@@ -1,6 +1,8 @@
 """Global YAML profile behavior and real Git config isolation."""
 from __future__ import annotations
 
+import os
+
 import pytest
 from ruamel.yaml import YAML
 
@@ -118,6 +120,7 @@ def test_missing_git_name_and_explicit_override(global_git, tmp_path, monkeypatc
 
 def test_legacy_default_toml_still_reads(tmp_path, monkeypatch):
     monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
+    monkeypatch.setattr(profile, "platform", "linux")
     monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: tmp_path / "devstamp")
     monkeypatch.setattr(profile, "_old_profile_path", lambda: tmp_path / "devstamp/identity.yml")
     path = profile.profile_path()
@@ -143,9 +146,13 @@ def test_native_platformdirs_path_and_override(tmp_path, monkeypatch):
     from platformdirs import user_config_path
 
     monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
-    assert profile.profile_path() == user_config_path(
-        "devstamp", appauthor=False, roaming=True
-    ) / "identity.yml"
+    if profile.platform == "darwin":
+        from platformdirs.unix import Unix
+
+        expected = Unix("devstamp", appauthor=False, roaming=True).user_config_path
+    else:
+        expected = user_config_path("devstamp", appauthor=False, roaming=True)
+    assert profile.profile_path() == expected / "identity.yml"
     override = tmp_path / "custom.yml"
     monkeypatch.setenv("DEVSTAMP_PROFILE", str(override))
     assert profile.profile_path() == override
@@ -156,6 +163,7 @@ def test_old_platform_location_read_only_fallback(tmp_path, monkeypatch, extensi
     monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
     new_dir = tmp_path / "new-platform-config"
     old = tmp_path / "old-config" / "identity.yml"
+    monkeypatch.setattr(profile, "platform", "linux")
     monkeypatch.setattr(profile, "user_config_path", lambda *a, **k: new_dir)
     monkeypatch.setattr(profile, "_old_profile_path", lambda: old)
     existing = old.with_suffix("." + extension)
@@ -178,3 +186,64 @@ def test_old_platform_location_read_only_fallback(tmp_path, monkeypatch, extensi
     monkeypatch.setenv("DEVSTAMP_PROFILE", str(missing))
     with pytest.raises(ValueError, match="No saved developer identity"):
         profile.load_profile(missing)
+
+
+@pytest.fixture
+def mac_home(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(profile, "platform", "darwin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert Path.home() == tmp_path
+    monkeypatch.delenv("DEVSTAMP_PROFILE", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    return tmp_path
+
+
+@pytest.mark.parametrize("custom_xdg", [False, True])
+def test_macos_xdg_path(mac_home, monkeypatch, custom_xdg):
+    if custom_xdg and os.name == "nt":
+        pytest.skip("POSIX XDG paths are tested on the Linux/macOS runners")
+    base = mac_home / (".config" if not custom_xdg else "custom-config")
+    if custom_xdg:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(base))
+    path = profile.profile_path()
+    assert path == base / "devstamp/identity.yml"
+    assert not path.parent.exists()
+    profile.save_profile(path, config.DevStampConfig(name="Example"))
+    assert profile.load_profile(path).name == "Example"
+
+
+@pytest.mark.parametrize("extension", ["yml", "toml"])
+@pytest.mark.parametrize("custom_xdg", [False, True])
+def test_macos_application_support_fallback(mac_home, monkeypatch, extension, custom_xdg):
+    if custom_xdg and os.name == "nt":
+        pytest.skip("POSIX XDG paths are tested on the Linux/macOS runners")
+    base = mac_home / (".config" if not custom_xdg else "custom-config")
+    if custom_xdg:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(base))
+    native = mac_home / f"Library/Application Support/devstamp/identity.{extension}"
+    native.parent.mkdir(parents=True)
+    content = ('[identity]\nname = "Previous"\n' if extension == "toml"
+               else "identity:\n  name: Previous\n")
+    native.write_text(content, encoding="utf-8")
+    path = profile.profile_path()
+    assert path == base / "devstamp/identity.yml"
+    assert profile.load_profile(path).name == "Previous"
+    assert not path.exists()
+    with pytest.raises(FileExistsError):
+        profile.save_profile(path, config.DevStampConfig(name="New"))
+    profile.save_profile(path, config.DevStampConfig(name="New"), force=True)
+    assert profile.load_profile(path).name == "New"
+    assert native.read_text(encoding="utf-8") == content
+
+
+def test_macos_explicit_profile_does_not_fall_back(mac_home, monkeypatch):
+    native = mac_home / "Library/Application Support/devstamp/identity.yml"
+    native.parent.mkdir(parents=True)
+    native.write_text("identity:\n  name: Previous\n", encoding="utf-8")
+    override = mac_home / "explicit.yml"
+    monkeypatch.setenv("DEVSTAMP_PROFILE", str(override))
+    with pytest.raises(ValueError, match="No saved developer identity"):
+        profile.load_profile(profile.profile_path())
