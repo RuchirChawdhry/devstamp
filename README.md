@@ -119,7 +119,7 @@ git add src/main.py
 devstamp check --staged
 ```
 
-The command selects eligible staged additions, changes and renames. It refuses partially staged files or files changed after staging before mutating anything, skips vendor/generated sources and non-source files, and does not stage its edits. The read-only check refuses a mismatch between index and working tree instead of checking the wrong contents. With no eligible staged files, both commands succeed. Review existing attribution before choosing a repo-wide check policy.
+The command selects eligible staged additions, changes and renames. It refuses partially staged files or files changed after staging before mutating anything, skips Jinja templates, vendor/generated sources and non-source files, and does not stage its edits. The read-only check refuses a mismatch between index and working tree instead of checking the wrong contents. With no eligible staged files, both commands succeed. Review existing attribution before choosing a repo-wide check policy.
 
 ### Preview and interpret a batch
 
@@ -136,8 +136,8 @@ Choose paths or `--staged`. Preview uses the same template, selection, ownership
 | Missing | Preview says `would stamp`. A real run reports `stamped` after verification. | Fails |
 | Matching | Leaves the existing header intact | Passes |
 | Preserved | Leaves an existing notice or generation marker intact | Fails. Review ownership and scope. |
-| Excluded | Skips a file discovered in a directory or staged selection | Skips |
-| Error | Blocks the batch, including explicitly requested excluded paths | Fails |
+| Excluded | Skips a file discovered in a directory or staged selection; also explicitly selected Jinja templates | Skips |
+| Error | Blocks the batch, including explicitly requested excluded paths other than Jinja templates | Fails |
 
 ### Use check in scripts
 
@@ -164,14 +164,15 @@ For a parsed check command, `--json` writes one object to stdout. For example, a
 }
 ```
 
-Exit 0 covers `ok` (all eligible files match) and `empty` (no eligible staged files). Exit 1 covers `mismatch` and `error`. An error takes precedence over any header findings. Its reason is `repository_error`, `configuration_error`, `selection_failed` or `no_eligible_files` for an empty path selection. Cyclopts parsing errors exit 2 with human-readable diagnostics.
+Exit 0 covers `ok` (all eligible files match) and `empty` (no eligible staged files or a batch containing only ignored Jinja/non-source files). Exit 1 covers `mismatch` and `error`. An error takes precedence over any header findings. Its reason is `repository_error`, `configuration_error`, `selection_failed` or `no_eligible_files` for an empty path selection. Cyclopts parsing errors exit 2 with human-readable diagnostics.
 
-File paths use repository-relative forward slashes. An outside path is reported as `null`. File reasons distinguish `matching_header`, `missing_header`, `protected_notice`, `excluded_path`, `unsupported_source`, `unsafe_path`, `untracked`, `ignored`, `nested_repository`, `unreadable` and `partial_stage`. Counts describe files only. Repository and configuration errors have an empty file list. No identity fields or source lines are included.
+File paths use repository-relative forward slashes. An outside path is reported as `null`. File reasons distinguish `matching_header`, `missing_header`, `protected_notice`, `excluded_path`, `jinja_template`, `unsupported_source`, `unsafe_path`, `untracked`, `ignored`, `nested_repository`, `unreadable` and `partial_stage`. Counts describe files only. Repository and configuration errors have an empty file list. No identity fields or source lines are included.
 
 ## Safety and scope
 
 - Explicit files or directories; directory expansion includes tracked, supported source files only. Use `--include-untracked` only for explicitly selected new source you own.
 - Keeps existing copyright/SPDX notices rather than replacing or claiming anyone else's work. Vendor, generated, ignored untracked files, non-source files and symlinks/reparse points are not stamped.
+- Files ending in `.jinja` (case-insensitive, including `main.py.jinja`) are always ignored by stamp, dry-run and check, even when explicitly named. A template-only batch succeeds without writing or invoking REUSE.
 - The Git index stays untouched. Review the working-tree diff before staging. `check` validates actual DevStamp header lines and does not write. Other valid ownership/licensing headers are intentionally skipped by stamp and may fail this personal-branding check.
 - This is not a license migration utility or complete REUSE compliance verifier. Run REUSE lint for repository-wide license compliance. Review ownership of source before invoking stamp.
 - No Git-history year calculation, automatic Git-hook installation, package metadata synchronization, automatic registry publishing or mandatory CI integration yet.

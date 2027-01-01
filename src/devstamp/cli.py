@@ -186,6 +186,7 @@ REASONS = {
     "missing_header": "no DevStamp header",
     "protected_notice": "existing notice or generation marker",
     "excluded_path": "excluded by path policy",
+    "jinja_template": "Jinja template ignored",
     "unsupported_source": "unsupported source type",
     "unsafe_path": "unsafe or missing path",
     "untracked": "untracked file requires explicit ownership",
@@ -201,6 +202,8 @@ def _inspect(path: Path, root: Path, cfg: DevStampConfig, *, allow_new: bool,
     skip = "error" if explicit else "excluded"
     if not path.is_relative_to(root) or not gitutil.safe_path(path, root):
         return Finding("error" if staged or explicit else "excluded", "unsafe_path")
+    if path.is_file() and gitutil.is_jinja_template(path):
+        return Finding("excluded", "jinja_template")
     if gitutil.is_excluded_path(path, root):
         return Finding(skip, "excluded_path")
     if not path.is_file() or path.suffix.lower() not in gitutil.SUPPORTED:
@@ -239,7 +242,9 @@ def _select_targets(args: Selection, root: Path, cfg: DevStampConfig) -> dict[Pa
     findings = {}
     if args.staged:
         for path in gitutil.staged_files(root):
-            if gitutil.is_excluded_path(path, root):
+            if gitutil.is_jinja_template(path):
+                findings[path] = Finding("excluded", "jinja_template")
+            elif gitutil.is_excluded_path(path, root):
                 findings[path] = Finding("excluded", "excluded_path")
             elif path.suffix.lower() not in gitutil.SUPPORTED:
                 findings[path] = Finding("excluded", "unsupported_source")
@@ -364,7 +369,10 @@ def _run_sources(args: Selection, root: Path, cfg: DevStampConfig) -> int:
     if "error" in statuses:
         outcome, reason = "error", "selection_failed"
     elif not statuses - {"excluded"}:
-        outcome, reason = ("empty" if args.staged else "error"), "no_eligible_files"
+        # A batch containing only ignored Jinja/non-source files is a successful
+        # no-op; retain the normal empty-path error for other path selections.
+        has_jinja = any(item.reason == "jinja_template" for item in findings.values())
+        outcome, reason = ("empty" if args.staged or has_jinja else "error"), "no_eligible_files"
     elif not stamp and statuses & {"missing", "preserved"}:
         outcome, reason = "mismatch", "header_mismatch"
     else:
@@ -379,7 +387,10 @@ def _run_sources(args: Selection, root: Path, cfg: DevStampConfig) -> int:
                 _stamp(files, root, cfg)
         _report(findings, root, stamp=stamp, dry=dry, blocked=outcome == "error", staged=args.staged)
         if reason == "no_eligible_files" and not args.staged:
-            print("error: no eligible source files", file=sys.stderr)
+            if outcome == "empty":
+                print("No eligible source files; Jinja templates ignored.")
+            else:
+                print("error: no eligible source files", file=sys.stderr)
     return int(outcome in {"error", "mismatch"})
 
 

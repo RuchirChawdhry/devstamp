@@ -181,3 +181,55 @@ def test_verbose_diagnostics_stay_off_stdout(repo, tracked_file):
     assert json.loads(result.stdout)["outcome"] == "mismatch"
     assert "selection=staged" in result.stderr and "Inspected 1 path" in result.stderr
     assert "Alice" not in result.stderr
+
+@pytest.mark.parametrize("selection", ["staged", "directory", "explicit"])
+def test_jinja_templates_ignored_in_mixed_batch(repo, monkeypatch, capsys, selection):
+    templates = {
+        "main.py.jinja": b"{{ project_name }}",
+        "config.JINJA": b"{% if enabled %}true{% endif %}",
+        ".jinja": b"{{ test }}",
+    }
+    for filename, content in templates.items():
+        (repo / filename).write_bytes(content)
+    source = repo / "plain.py"
+    source.write_text("pass\n")
+    git("add", "--", *templates, source.name)
+    index = git("ls-files", "-s")
+    args = {"staged": ["--staged"], "directory": ["."],
+            "explicit": [*templates, source.name]}[selection]
+
+    def annotate(paths, **kwargs):
+        assert paths == [source]
+        source.write_text(HEADER + "pass\n")
+        return subprocess.CompletedProcess([], 0)
+
+    mocked = Mock(side_effect=annotate)
+    monkeypatch.setattr(reuse, "annotate", mocked)
+    assert cli.main(["stamp", *args, "--dry-run"]) == 0
+    mocked.assert_not_called()
+    capsys.readouterr()
+    result = check_json(capsys, 1, *args)
+    reasons = {f["path"]: f["reason"] for f in result["files"]}
+    assert all(reasons[name] == "jinja_template" for name in templates)
+    assert cli.main(["stamp", *args]) == 0
+    mocked.assert_called_once()
+    assert all((repo / name).read_bytes() == body for name, body in templates.items())
+    assert git("ls-files", "-s") == index
+
+
+@pytest.mark.parametrize("selection", ["staged", "directory", "explicit"])
+def test_only_jinja_templates_are_successful_noop(repo, monkeypatch, capsys, selection):
+    path = repo / "script.ps1.jinja"
+    path.write_bytes(b"{{ code }}")
+    git("add", "--", path.name)
+    # Partial-stage edits to an ignored template do not block eligible sources.
+    path.write_bytes(b"{{ changed_code }}")
+    mocked = Mock()
+    monkeypatch.setattr(reuse, "annotate", mocked)
+    args = {"staged": ["--staged"], "directory": ["."], "explicit": [path.name]}[selection]
+    result = check_json(capsys, 0, *args)
+    assert result["outcome"] == "empty"
+    assert result["counts"]["excluded"] >= 1
+    assert cli.main(["stamp", *args]) == 0
+    assert path.read_bytes() == b"{{ changed_code }}"
+    mocked.assert_not_called()
