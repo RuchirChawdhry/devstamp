@@ -61,6 +61,8 @@ def main():
             "legacy.py": "# Copyright 2010 Other Author\nprint('legacy')\n",
             "vendor/lib.py": "print('third-party')\n",
             "gen/auto.py": "print('generated')\n",
+            "main.py.jinja": "{{ project_name }}\n",
+            "config.JINJA": "{% if enabled %}true{% endif %}\n",
         }
         for name, data in files.items():
             file = repo / name
@@ -97,7 +99,7 @@ def main():
         yaml_report = dev("check", "--staged", "--yaml", "-v", code=1)
         assert YAML(typ="safe").load(yaml_report) == report
         assert report["counts"] == {
-            "missing": 5, "matching": 0, "preserved": 1, "excluded": 3, "error": 0,
+            "missing": 5, "matching": 0, "preserved": 1, "excluded": 5, "error": 0,
         }
         # Mix partial staging and another clean staged source: fail before any write.
         (repo / "main.py").write_text("#!/usr/bin/env python3\nprint('unstaged')\n")
@@ -115,13 +117,19 @@ def main():
             assert "https://example.com" in (repo / name).read_text()
             assert "https://pypi.org/user/example/" in (repo / name).read_text()
             assert "https://www.nuget.org/profiles/example" not in (repo / name).read_text()
-        for name in ("legacy.py", "vendor/lib.py", "gen/auto.py"):
+        for name in ("legacy.py", "vendor/lib.py", "gen/auto.py", "main.py.jinja", "config.JINJA"):
             assert (repo / name).read_text() == files[name]
         before = {name: (repo / name).read_bytes() for name in chosen}
         dev("stamp", *chosen)
         assert all((repo / n).read_bytes() == before[n] for n in chosen)
         dev("stamp", "vendor/lib.py", code=1)
         dev("stamp", "gen/auto.py", code=1)
+        dev("stamp", "main.py.jinja", "config.JINJA")
+        check_templates = json.loads(dev("check", "--json", "main.py.jinja", "config.JINJA"))
+        assert check_templates["outcome"] == "empty"
+        assert all(f["reason"] == "jinja_template" for f in check_templates["files"])
+        assert all((repo / name).read_text() == files[name]
+                   for name in ("main.py.jinja", "config.JINJA"))
         assert run(["git", "ls-files", "-s"], cwd=repo) == index_before
         dev("check", "--staged", code=1)
         run(["git", "add", "--", *chosen], cwd=repo)

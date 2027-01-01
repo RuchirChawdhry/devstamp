@@ -81,6 +81,11 @@ def safe_path(path: Path, root: Path) -> bool:
         return False
 
 
+def is_jinja_template(path: Path) -> bool:
+    """Match Jinja template filenames, including compound and uppercase extensions."""
+    return path.name.lower().endswith(".jinja")
+
+
 def is_excluded_path(path: Path, root: Path) -> bool:
     parts = path.relative_to(root).parts
     return any(p.lower() in EXCLUDED_DIRNAMES for p in parts) or any(
