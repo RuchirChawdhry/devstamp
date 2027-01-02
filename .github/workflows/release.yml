@@ -1,0 +1,115 @@
+name: Publish PyPI release
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'pyproject.toml'
+      - 'README.md'
+      - 'LICENSE'
+      - '.github/workflows/release.yml'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pypi-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.14.7'
+          enable-cache: false
+      - name: Test and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked --group dev
+          uv run ruff check .
+          uv run pytest -q
+          version="$(uv version --short)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          uv build --no-sources
+          uvx twine check --strict dist/*
+      - name: Dogfood distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(uv version --short)"
+          for artifact in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
+            smoke="$(mktemp -d)"
+            uv venv "$smoke/venv"
+            uv pip install --python "$smoke/venv/bin/python" "$artifact"
+            uv pip install --python "$smoke/venv/bin/python" 'reuse[charset-normalizer]==6.3.0'
+            cli="$smoke/venv/bin/devstamp"
+            test "$("$cli" --version)" = "devstamp $version"
+            cd "$smoke"
+            git init -q
+            cp "$GITHUB_WORKSPACE/LICENSE" LICENSE
+            printf 'print("hello")\n' > example.py
+            git add example.py LICENSE
+            "$cli" init --name "Example Developer" --license MIT
+            DEVSTAMP_REUSE="$smoke/venv/bin/reuse" "$cli" stamp example.py
+            "$cli" check example.py
+            grep -q 'SPDX-License-Identifier: MIT' example.py
+            cd "$GITHUB_WORKSPACE"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/devstamp/
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-distributions
+          path: dist/
+      - name: Trusted publish
+        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple dist/*
+
+  github-release:
+    if: github.ref_type == 'tag'
+    needs: publish
+    runs-on: ubuntu-slim
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-distributions
+          path: dist/
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true

@@ -14,6 +14,11 @@ dependencies = [
     "ruamel-yaml>=0.19.1",
 ]
 
+[project.urls]
+Homepage = "https://github.com/RuchirChawdhry/devstamp"
+Repository = "https://github.com/RuchirChawdhry/devstamp"
+Issues = "https://github.com/RuchirChawdhry/devstamp/issues"
+
 [project.scripts]
 devstamp = "devstamp.cli:main"
 
