@@ -4,9 +4,17 @@ Give your own source code a consistent developer identity and machine-readable l
 
 DevStamp is an MIT-licensed Python CLI. It invokes the separate [REUSE](https://reuse.software/) CLI (GPL-3.0-or-later) as an external process; it does not bundle or import REUSE. Python 3.11 or later and Git are required.
 
-## Install locally
+## Install
 
-For uv users, install only DevStamp:
+Install from PyPI using uv (recommended):
+
+```powershell
+uv tool install devstamp
+```
+
+Alternatively: `python -m pip install devstamp`. For automatic REUSE provisioning, install uv; otherwise install the separately pinned REUSE CLI as described below.
+
+For contributors working from a local checkout:
 
 ```powershell
 task install
